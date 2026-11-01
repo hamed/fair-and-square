@@ -164,6 +164,18 @@ test('middle-clicks track internal and outbound links once, without counting oth
   expect(await events(page, 'about_click')).toHaveLength(2);
 });
 
+test('the cover links to the film playlist and counts the click', async ({ page }) => {
+  await page.goto('/');
+  const films = page.getByRole('link', { name: 'Short films on YouTube' });
+  await expect(films).toBeVisible();
+  await expect(films).toHaveAttribute('href', 'https://www.youtube.com/playlist?list=PLI4jmrFqd4DI');
+  await films.evaluate((el) => el.addEventListener('click', (event) => event.preventDefault()));
+  await films.click();
+  expect((await events(page, 'about_click')).map((e: any) => e.data)).toEqual([
+    expect.objectContaining({ destination: 'youtube', category: 'social' }),
+  ]);
+});
+
 test('prediction choices distinguish revisions and assistance, with the displayed wealth shares', async ({ page }) => {
   await open(page);
   await menu(page, 'story');

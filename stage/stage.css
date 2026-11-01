@@ -70,7 +70,8 @@ body {
   position: fixed;
   z-index: 1;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  justify-content: safe center;
   box-sizing: border-box;
   overflow: hidden;
   padding: var(--cover-pad, 24px);
@@ -88,6 +89,24 @@ body {
 .cover-copy p {
   margin: 0;
   text-align: justify;
+}
+
+.cover-copy .cover-films {
+  font-size: 0.72em;
+  text-align: end;
+}
+
+.cover-films a {
+  display: inline-block;
+  padding: 0.3em 0 0.3em 0.8em;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.cover-films a:hover,
+.cover-films a:focus-visible {
+  color: var(--brown);
+  text-decoration: underline;
 }
 
 @keyframes cover-copy-in {
