@@ -1,19 +1,22 @@
 /**
- * The story runner: beats (beats.ts) played on a session, one at a time, at the reader's pace. Headless: the
- * strip (strip.ts) only shows what it says and forwards what the reader does.
+ * Learn's runner (docs/learn-v2.md): beats (beats.ts) played on a session like a film. Headless: the strip
+ * (strip.ts) only shows what it says and forwards what the visitor does.
  *
- * A beat starts by saving a checkpoint (the session's share link and its view's state), configuring its widget,
- * and starting its lines as a script. Its words show at once; it is *ready* when its lines are done, and *met*
- * when the reader has done what it waits for. Next on a beat still playing finishes it at once (the session's
- * hurry); on a ready, met beat it goes on. Back loads the previous beat's checkpoint and plays it again, to the bit.
- * An act can be entered directly: its first beat's `enter` lines build its yard, at once.
+ * A beat starts by building its yard (`enter`) or taking one back (`from`), saving a checkpoint (the session's
+ * share link and its view's state), configuring its widget and starting its lines as a script. It goes on by
+ * itself once its lines are done, what it waits for is done, and its caption has been up long enough to read.
+ * Nothing the visitor does skips ahead: there is no Next. Pause freezes it; Back plays the beat again from its
+ * checkpoint, or, within its first second, the one before. A part's last beat offers its ways on and stays.
+ *
+ * Only two beats are forced (the guess, which yard). While one waits, a square speaks every few seconds; it does
+ * too when Learn has been paused a while, or when taps and keys that do nothing suggest the visitor expects them
+ * to move it on.
  *
  * It knows no beat: only the waits, the controls and the widget contract.
  */
 import { Session, share, type ViewState } from '../console/session.ts';
-import { statsOf } from '../core/stats.ts';
-import { ACT_STARTS, BEATS, SNAP, linesOf, type Beat } from './beats.ts';
-import { STORY, type ChoiceKey } from './words.en.ts';
+import { BEATS, PART_STARTS, POOR, SEED, beatAt, linesOf, rerunLines, type Beat } from './beats.ts';
+import { STORY, type BubbleKey, type ChoiceKey, type MenuKey } from './words.en.ts';
 import type { Widget, WidgetEvent, Widgets } from './widgets.ts';
 import type { Showing } from '../view/panel.ts';
 import type { AnalyticsData, AnalyticsEvent } from '../analytics.ts';
@@ -24,6 +27,8 @@ export interface StoryHost {
   setSession(s: Session): void;
   /** The story is over, or left. */
   ended(): void;
+  /** Out of Learn: to Play (Keep playing), or to the rules' blocks (Make your own yard). */
+  leave?(to: 'play' | 'rules'): void;
   analytics?(event: AnalyticsEvent, data: AnalyticsData): void;
 }
 
@@ -32,68 +37,79 @@ interface Checkpoint {
   readonly view: ViewState;
 }
 
-/** Seconds a waiting beat waits before it offers Show me. */
-const SHOW_ME_AFTER = 8;
-/** Seconds a slider rests before its beat goes on by itself. */
-const REST = 0.6;
-/** Seconds before a beat's words show their second part (when it waits for nothing). */
-const SECOND_AFTER = 1.6;
+/** How the visitor last used the page: what a speech bubble's tip says. */
+export type Device = 'touch' | 'mouse' | 'key';
+
+/** The speeds the player offers. */
+export const SPEEDS = [0.75, 1, 1.5] as const;
+/** How long a caption stays up at the least: a second, and a second for every 12 characters. */
+export function readingTime(text: string): number {
+  return 1 + text.length / 12;
+}
+/** A forced beat's wait: seconds before a square speaks, and between its tips; how long each stays. */
+export const BUBBLE_AFTER = 12;
+const BUBBLE_FOR = 5;
+/** Paused this long, a square says how to go on (once a pause). */
+const PAUSED_AFTER = 20;
+/** Taps, clicks or keys that do nothing: this many within this long, and a square says it plays by itself (at most twice a visit). */
+const POKES = 2;
+const POKE_WINDOW = 3;
+const POKE_BUBBLES = 2;
+/** Back within this long of a beat's start goes to the beat before; later, it plays this one again. */
+const BACK_AGAIN = 1;
 /** The script name the story's lines run under. */
 const SCRIPT = 'story';
 let runSequence = 0;
 
 export class StoryRunner {
   readonly beats: readonly Beat[];
-  /** The beat on stage, -1 before the first. */
+  /** The beat on stage, -1 before the first (or after leaving). */
   at = -1;
-  /** Seconds the ready beat has waited for the reader. */
-  idle = 0;
-  /** Show me offered (after SHOW_ME_AFTER, or a Next that could not go on). */
-  offer = false;
-  /** The reader's guess, by beat. */
-  readonly chosen = new Map<number, ChoiceKey>();
-  /** Bumps whenever what the strip shows changes (a beat, a met wait, an offer). */
+  /** Frozen: nothing plays, nothing goes on. */
+  paused = false;
+  /** The player's speed: the lines, the animations and the reading time go this much faster. */
+  speed = 1;
+  /** How the visitor last used the page. */
+  device: Device = 'mouse';
+  /** The visitor's guess. */
+  chosen: ChoiceKey | null = null;
+  /** What a square is saying, and for how much longer (s). */
+  bubble: { readonly key: BubbleKey; left: number } | null = null;
+  /** Seconds a forced beat has waited for the visitor (−1: none waits); the strip's cues follow it. */
+  waited = -1;
+  /** The film's luck: 2026, or Run again's. */
+  seed = SEED;
+  /** Before and after, for a beat that compares (the yard as `from` left it). */
+  before: { readonly richest: number; readonly poor: number } | null = null;
+  /** Bumps whenever what the strip shows changes. */
   revision = 0;
   private met = false;
-  /** Slider values when the beat started, to tell a move. */
-  private startValues = new Map<string, number>();
-  /** Sliders moved off their mark this beat: one that starts on its mark must be tried first (owner, 2026-10-22). */
-  private left = new Set<string>();
-  /** The beat's sliders as last seen, and seconds they have rested: a slider beat goes on once it rests. */
-  private seen = '';
-  private rest = 0;
-  /** Who you were when the beat started (Be a square makes a new one). */
-  private youAt: unknown = null;
-  private readonly checkpoints: (Checkpoint | undefined)[] = [];
-  /** A scroll's step waiting for the beat to finish: on (1), back (−1), none (0). */
-  private pending: 0 | 1 | -1 = 0;
-  /** Seconds since the beat began; its words' second part asked for (Next). */
+  private sinceMet = 0;
+  /** Seconds since the beat began, and since its words have shown (both at the film's speed). */
   private since = 0;
-  private shown = false;
-  /** The players' split as the beat began (a wealth wait is met once it moves). */
-  private splitAt = NaN;
+  private read = 0;
+  /** Seconds a slider wait has gone untouched. */
+  private untouched = 0;
+  private startValues = new Map<string, number>();
+  private readonly checkpoints: (Checkpoint | undefined)[] = [];
+  /** Where Learn was left: it resumes there. */
+  private resumeAt = -1;
+  private pausedFor = 0;
+  private pausedSaid = false;
+  private pokes: number[] = [];
+  private pokeBubbles = 0;
+  private clock = 0;
   private mounted: { name: string; widget: Widget } | null = null;
-  /** What each widget last told the story (a pick), handed back in its config when it is shown again (Back). */
   private readonly told = new Map<string, WidgetEvent>();
-  /** Show me sweeping the line: seconds into the sweep, or -1. */
-  private sweep = -1;
-  private sweepFrom = 0;
   private readonly host: StoryHost;
   private readonly widgets: Widgets;
   private analyticsRun = 0;
-  private readonly actsSeen = new Set<number>();
+  private readonly partsSeen = new Set<number>();
   private readonly questionsSeen = new Set<string>();
   private readonly answers = new Map<string, { answer: string; attempt: number }>();
-  private usedHelp = false;
-  private skipped = false;
-  /** Seconds since the beat's wait was met (an `auto` beat's linger). */
-  private sinceMet = 0;
-  /** A fork taken past an act: from that beat to the act after, so Back from there returns to the fork. */
-  private leapt: { readonly from: number; readonly to: number } | null = null;
-  /** The trading rate as the beat began: given back if its lines are cut short (a fast-forward's, review 2026-10-29). */
-  private rateAt: number | null = null;
   private completed = false;
-  /** A button's lines running (the strip's Play), not the beat's own. */
+  /** The trading rate as the beat began: given back if its lines are cut short. */
+  private rateAt: number | null = null;
 
   constructor(host: StoryHost, widgets: Widgets = {}, beats: readonly Beat[] = BEATS) {
     this.host = host;
@@ -101,7 +117,6 @@ export class StoryRunner {
     this.beats = beats;
   }
 
-  /** The session the story plays on. */
   get session(): Session {
     return this.host.session();
   }
@@ -110,8 +125,8 @@ export class StoryRunner {
     return this.beats[this.at] ?? null;
   }
 
-  get act(): number {
-    return this.beat?.act ?? 0;
+  get part(): number {
+    return this.beat?.part ?? 0;
   }
 
   /** The beat's lines are still playing. */
@@ -124,115 +139,49 @@ export class StoryRunner {
     return this.met || !this.beat?.wait;
   }
 
-  /** Next would go on now. */
-  get ready(): boolean {
-    return !this.playing && this.done;
+  /** Its caption shows: a `late` beat's once its lines are done. */
+  get wordsShown(): boolean {
+    return !this.beat?.late || !this.playing;
   }
 
-  get last(): boolean {
-    return this.at === this.beats.length - 1;
+  /** A forced beat waits for the visitor now. */
+  get forcing(): boolean {
+    return !!this.beat?.must && !this.met;
   }
 
-  /** From the first beat (or any): the session goes on from where it is. */
-  start(at = 0): void {
+  /** Where the film is in its part, 0 to 1. */
+  get progress(): number {
+    const b = this.beat;
+    if (!b) return 0;
+    const from = PART_STARTS[b.part];
+    const to = PART_STARTS[b.part + 1] ?? this.beats.length;
+    return (this.at - from + (this.done && !this.playing ? 1 : 0.5)) / (to - from);
+  }
+
+  /** From the start, or where Learn was left (its checkpoint: the yard as it was then). */
+  start(): void {
+    this.paused = false;
+    const k = this.resumeAt;
+    this.resumeAt = -1;
+    if (k >= 0 && this.checkpoints[k]) {
+      this.restore(this.checkpoints[k]!);
+      this.go(k);
+      return;
+    }
     this.analyticsRun = 0;
-    this.actsSeen.clear();
+    this.partsSeen.clear();
     this.questionsSeen.clear();
     this.answers.clear();
-    this.usedHelp = this.skipped = this.completed = false;
-    this.leapt = null;
-    this.go(at);
+    this.completed = false;
+    this.chosen = null;
+    this.seed = SEED;
+    this.go(0);
   }
 
-  /** Into act `a` directly: its yard built at once, then its first beat. */
-  enterAct(a: number, action: 'jump_act' | null = 'jump_act'): void {
-    if (action) {
-      this.ensureAnalytics();
-      this.skipped ||= a > this.act;
-      this.emit('learn_action', { action, act: this.act + 1, beat: this.beat?.key ?? '', destination_act: a + 1 });
-    }
-    this.leapt = null;
-    const k = ACT_STARTS[Math.max(0, Math.min(ACT_STARTS.length - 1, a))];
-    const enter = this.beats[k].enter;
-    if (enter) {
-      const s = new Session();
-      s.band = this.host.session().band;
-      s.runAtOnce('enter', linesOf(enter));
-      this.host.setSession(s);
-    }
+  /** A part's first beat (a chapter): its yard is built at once. */
+  enterPart(p: number): void {
+    const k = PART_STARTS[Math.max(0, Math.min(PART_STARTS.length - 1, p))];
     this.go(k);
-  }
-
-  /**
-   * A beat's words may come in two parts (a line break in them, owner 2026-10-21): the second shows after
-   * SECOND_AFTER seconds, or once the beat's wait is met, or when Next asks for it before going on.
-   */
-  get second(): boolean {
-    const b = this.beat;
-    if (!b || this.shown || !STORY.beats[b.key].includes('\n')) return true;
-    return b.wait ? this.met : this.since >= SECOND_AFTER;
-  }
-
-  /** The tap, Space, →: finish the beat if it is playing; else go on if it is met; else offer help. */
-  next(): void {
-    if (this.at < 0) return this.go(0);
-    if (this.playing) {
-      // a slow step is not hurried: it is the point
-      if (this.beat?.steady) return;
-      this.host.session().hurry();
-      this.touch();
-      return;
-    }
-    // the page's own controls may have moved since the last frame (a key, then Enter at once)
-    if (!this.done && this.beat) this.watch(this.beat, this.host.session());
-    if (!this.done) {
-      this.offer = !this.beat?.must;
-      this.touch();
-      return;
-    }
-    // the words' second part first, if it has not come yet
-    if (!this.second) {
-      this.shown = true;
-      this.touch();
-      return;
-    }
-    if (this.last) return this.end();
-    this.go(this.at + 1);
-  }
-
-  /**
-   * A scroll or a swipe (owner, 2026-10-21: an accidental scroll never jumps or cuts): on (`1`) or back (`-1`), but
-   * only once what is playing has finished; Next, Space and → stay the skip that hurries it.
-   */
-  later(dir: 1 | -1): void {
-    if (!this.playing) return dir > 0 ? this.next() : this.back();
-    this.pending = dir;
-  }
-
-  /** ←: the beat before, played again from its checkpoint (an act's first beat entered afresh if there is none). */
-  back(): void {
-    // past a fork's skipped act: back to the fork
-    let k = this.leapt?.to === this.at ? this.leapt.from : this.at - 1;
-    // a step of something slow goes back to where that began
-    while (k > 0 && this.beats[k].continues) k--;
-    if (k < 0) return this.go(Math.max(0, this.at));
-    const cp = this.checkpoints[k];
-    if (!cp) {
-      this.enterAct(this.beats[k].act, null);
-      return;
-    }
-    this.restore(cp);
-    this.go(k);
-  }
-
-  /** The next act's first beat (Skip act); past the last, the end. */
-  skipAct(): void {
-    this.ensureAnalytics();
-    this.skipped = true;
-    this.emit('learn_action', { action: 'skip_act', act: this.act + 1, beat: this.beat?.key ?? '' });
-    const a = this.act + 1;
-    if (a >= ACT_STARTS.length) return this.end();
-    this.enterAct(a, null);
   }
 
   /** The story is over (or left): what it put on top comes off; the yard stays as it is. */
@@ -241,307 +190,308 @@ export class StoryRunner {
     this.host.ended();
   }
 
-  /** Leaving: the widget goes, the beat's lines stop, the overlays come off. The yard stays. */
+  /** Leaving: the widget goes, the beat's lines stop, the overlays come off. The yard stays; Learn resumes here. */
   leave(): void {
+    if (this.at >= 0) this.resumeAt = this.at;
     this.unmount();
     const s = this.host.session();
     this.cut(s);
-    // what the story held goes on (review 2026-10-21, 1): a levy held at its pot plays on, Play can trade
     s.transit.holdAt = null;
     if (s.goal?.kind === 'levy') s.goal = null;
-    // Learn's coin flips stay in Learn (owner, 2026-10-22: in Play they are not practical): trades as pieces again
-    s.run(`veil off; fx chart off; guide off; stakes off; taxes off; divide off; glow off; badge off; money off; speed 1${s.transit.trade === 'toss' ? '; fx trade piece' : ''}`);
-    // partners named for the story go back to the room
+    s.run(`veil off; fx chart off; guide off; stakes off; taxes off; divide off; glow off; badge off; money off; tag off; dollars off; speed 1${s.transit.trade === 'toss' ? '; fx trade piece' : ''}`);
     if (s.partners !== null) s.cancelMeeting();
     s.standing = false;
     s.band = null;
     s.recompile();
     this.at = -1;
+    this.paused = false;
+    this.bubble = null;
+    this.waited = -1;
     this.touch();
   }
 
-  // ——— what the reader does ———
+  // ——— the player ———
 
-  /** A slider in the strip moved. */
-  slide(name: string, value: number): void {
+  pause(on = !this.paused): void {
+    if (on === this.paused) return;
+    this.paused = on;
+    this.pausedFor = 0;
+    this.pausedSaid = false;
+    if (this.bubble?.key === 'paused') this.bubble = null;
+    this.emit('learn_action', { action: 'pause', paused: on, beat: this.beat?.key ?? '' });
+    this.touch();
+  }
+
+  setSpeed(x: number): void {
+    if (x === this.speed) return;
+    this.speed = x;
+    this.emit('learn_action', { action: 'speed', speed: x, beat: this.beat?.key ?? '' });
+    this.touch();
+  }
+
+  /** Back: this beat again from its start; within its first second, the one before (never past its part's start). */
+  back(): void {
     const b = this.beat;
-    const w = b?.wait;
-    let v = value;
-    // close to the mark: on it
-    if (w?.kind === 'slide' && w.to !== undefined && (w.name === name || w.name === '*') && Math.abs(v - w.to) <= this.snap(name)) v = w.to;
-    this.host.session().slide(name, v);
-    if (w?.kind === 'slide' && (w.name === name || w.name === '*')) {
-      const moved = Math.abs(v - (this.startValues.get(name) ?? v)) > 1e-9;
-      if (w.to !== undefined && Math.abs(v - w.to) > this.snap(name)) this.left.add(name);
-      if (w.to !== undefined ? v === w.to && this.tried(name, w.to) : moved) this.satisfy();
+    if (!b) return;
+    const first = PART_STARTS[b.part];
+    const k = this.since > BACK_AGAIN || this.at === first ? this.at : this.at - 1;
+    this.emit('learn_action', { action: 'back', beat: b.key });
+    const cp = this.checkpoints[k];
+    if (cp && !this.beats[k].enter) this.restore(cp);
+    this.paused = false;
+    this.go(k);
+  }
+
+  // ——— what the visitor does ———
+
+  /** Any input: the visitor's device noted, a square's tip put away. */
+  input(device: Device): void {
+    this.device = device;
+    if (this.bubble) {
+      this.bubble = null;
+      this.touch();
+    }
+  }
+
+  /** A tap, click or key that does nothing (the visitor may expect it to move the film on). */
+  poke(device: Device): void {
+    this.device = device;
+    const b = this.beat;
+    if (!b) return;
+    if (this.paused) return this.say('paused');
+    if (this.forcing && b.bubble) return this.say(b.bubble);
+    this.pokes = this.pokes.filter((t) => this.clock - t < POKE_WINDOW);
+    this.pokes.push(this.clock);
+    if (this.pokes.length >= POKES && this.pokeBubbles < POKE_BUBBLES) {
+      this.pokeBubbles++;
+      this.pokes = [];
+      this.say('plays');
+    }
+  }
+
+  /** A slider in the panel moved: by the visitor, or by the film for them. */
+  slide(name: string, value: number, by: 'visitor' | 'film' = 'visitor'): void {
+    const s = this.host.session();
+    s.slide(name, value);
+    const w = this.beat?.wait;
+    if (w?.kind === 'slide' && w.name === name) {
+      if (by === 'visitor') this.answer('tax_rate', String(+value.toFixed(4)), { method: 'manual', tax: value });
+      this.satisfy();
     }
     this.touch();
   }
 
-  /** The wealth slider: the two players' money shared, `f` to the left one. */
-  split(f: number): void {
-    const s = this.host.session();
-    s.run(`split ${Math.min(0.75, Math.max(0.25, f)).toFixed(3)}`);
-    if (this.beat?.wait?.kind === 'split' && Math.abs(s.split - this.splitAt) > 0.01) this.satisfy();
-    this.touch();
-  }
-
-  /** The reader's guess. */
-  choose(key: ChoiceKey, method: 'manual' | 'assisted' = 'manual'): void {
+  /** The visitor's guess. */
+  choose(key: ChoiceKey): void {
     if (!this.beat?.controls?.choices?.includes(key)) return;
-    const s = this.session;
-    const pair = s.pairs;
-    const [a, b] = pair && pair.length >= 2 ? [pair[0], pair[1]] : [0, 1];
-    const [left, right] = s.stage.x[a] <= s.stage.x[b] ? [a, b] : [b, a];
-    this.answer('prediction', key, { method, left_share: s.game.wealth[left], right_share: s.game.wealth[right] });
-    this.chosen.set(this.at, key);
+    this.chosen = key;
+    this.answer('prediction', key, { method: 'manual' });
     this.host.session().run('face all curious; face all camera 2');
     if (this.beat.wait?.kind === 'choose') this.satisfy();
     this.touch();
   }
 
-  /** One of a fork's two ways on: the next act (`on`), or past it to the act after (`skip`). */
-  fork(way: 'on' | 'skip'): void {
-    const b = this.beat;
-    if (!b || b.wait?.kind !== 'fork') return;
-    this.answer('photos', way === 'on' ? 'take' : 'skip', { method: 'manual' });
-    this.satisfy();
-    if (way === 'on') {
-      // taken after all: Back from the act after the skipped one goes back beat by beat again
-      this.leapt = null;
-      if (this.last) return this.end();
-      return this.go(this.at + 1);
+  /** One of a part's ways on. */
+  follow(way: MenuKey): void {
+    this.ensureAnalytics();
+    const chapter = (p: number) => {
+      this.emit('learn_chapter', { chapter: STORY.parts[p], source: this.beat?.key ?? '' });
+      this.enterPart(p);
+    };
+    this.paused = false;
+    switch (way) {
+      case 'why':
+        return chapter(1);
+      case 'rule':
+        return chapter(2);
+      case 'taxwork':
+        return chapter(3);
+      case 'yard':
+        return chapter(4);
+      case 'again':
+        return this.again();
+      case 'another':
+        return this.go(beatAt('tax-choose', this.beats));
+      case 'choose':
+        return this.go(beatAt('veil-which', this.beats));
+      case 'draw': {
+        // chance picks again, in the same yard
+        const s = this.host.session();
+        if (s.script?.name === SCRIPT) s.script = null;
+        s.start(SCRIPT, ['be off', 'lottery', 'until done']);
+        this.read = 0;
+        this.touch();
+        return;
+      }
+      case 'keep':
+      case 'own':
+        this.emit('learn_action', { action: way, beat: this.beat?.key ?? '' });
+        if (this.host.leave) this.host.leave(way === 'own' ? 'rules' : 'play');
+        else this.end();
+        return;
     }
-    const to = ACT_STARTS[b.act + 2];
-    if (to === undefined) return this.end();
-    // the yard goes on as it is: no act's yard is built, as when the reader walks there beat by beat
-    this.leapt = { from: this.at, to };
-    this.go(to);
   }
 
-  /** The program was changed in its blocks (a number, or more): what a beat waiting for a change waits for. */
-  edited(): void {
-    const w = this.beat?.wait;
-    if (w?.kind === 'edit' || (w?.kind === 'slide' && w.name === '*')) this.satisfy();
-    this.touch();
+  /** Run again: everyone equal again, a new seed (new pairings, new coin flips), straight to the fast-forward. */
+  again(): void {
+    this.seed = 1 + Math.floor(Math.random() * 2 ** 31);
+    const s = new Session();
+    s.band = this.host.session().band;
+    s.runAtOnce('enter', linesOf(rerunLines(this.seed)));
+    this.host.setSession(s);
+    this.emit('learn_rerun', { seed: this.seed });
+    this.go(beatAt('see', this.beats));
   }
 
-  /** A panel button, pressed for the reader (Show me): Play, or Be a square. */
-  press(name: 'play' | 'be'): void {
-    const b = this.beat;
-    this.host.session().run(name);
-    if (b?.wait?.kind === 'press' && b.wait.name === name) this.satisfy();
-    this.touch();
-  }
-
-  /** The line's twin in the strip, or the pointer, moved the line: f of the way along. */
-  line(f: number): void {
-    const s = this.host.session();
-    const g = s.guide;
-    if (g?.kind !== 'line') return;
-    g.f = Math.min(1, Math.max(0, f));
-    g.moved = true;
-    this.sweep = -1;
-  }
-
-  /** Show me: the reader's action, done for them. */
-  showMe(): void {
-    const b = this.beat;
-    const w = b?.wait;
-    if (!b || !w || this.done || w.kind === 'pick') return;
-    this.usedHelp = true;
-    this.emit('learn_action', { action: 'help', act: this.act + 1, beat: b.key });
-    const s = this.host.session();
-    if (w.kind === 'slide') {
-      const name = w.name === '*' ? (b.controls?.sliders?.[0] ?? 'stake') : w.name;
-      const now = s.game.run.sliders.get(name) ?? (name === 'tax' ? s.game.rules.tax : s.game.rules.beta);
-      // a tenth of the slider's range down (or up, near its bottom)
-      const spec = s.game.panel.sliders.find((x) => x.name === name);
-      const step = 0.1 * (spec ? spec.max - spec.min : 0.5);
-      // a mark the slider starts on: tried first (a step off it), then set there
-      if (w.to !== undefined && !this.tried(name, w.to)) this.slide(name, Math.min(spec?.max ?? 1, w.to + 3 * step));
-      this.slide(name, w.to ?? (now - step >= (spec?.min ?? 0) ? now - step : now + step));
-    } else if (w.kind === 'choose') {
-      const options = b.controls?.choices ?? [];
-      if (options.length) this.choose(options[0], 'assisted');
-    } else if (w.kind === 'split') {
-      this.split(s.split > 0.5 ? 0.35 : 0.65);
-    } else if (w.kind === 'drag') {
-      const g = s.guide;
-      this.sweepFrom = g?.kind === 'line' ? g.f : 0.3;
-      this.sweep = 0;
-    } else if (w.kind === 'press') {
-      if (w.name === 'be' && !s.playing) s.run('play');
-      this.press(w.name as 'play' | 'be');
-    } else this.mounted?.widget.config({ ...(b.widget ?? {}), showMe: true });
-    this.touch();
-  }
-
-  /** Each frame: a ready beat that waits counts up to Show me; an auto beat goes on; the line sweeps; the widget ticks. */
-  frame(dt: number): void {
+  /** Each frame: `dt` at the film's speed (0 when paused), `real` as the clock goes. */
+  frame(dt: number, real = dt): void {
     const b = this.beat;
     if (!b) return;
-    // a scroll asked for while the beat played: now that it has finished
-    if (this.pending && !this.playing) {
-      const dir = this.pending;
-      this.pending = 0;
-      return dir > 0 ? this.next() : this.back();
-    }
-    const s = this.host.session();
-    this.mounted?.widget.frame?.(dt);
-    if (this.sweep >= 0) {
-      this.sweep += dt;
-      const u = Math.min(1, this.sweep / 1.6);
-      const g = s.guide;
-      if (g?.kind === 'line') {
-        g.f = this.sweepFrom + (0.92 - this.sweepFrom) * (u < 0.5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2);
-        g.moved = true;
-      }
-      if (u >= 1) this.sweep = -1;
-    }
-    if (b.wait?.kind === 'drag' && !this.met && s.guide?.kind === 'line' && s.guide.moved) this.satisfy();
-    if (!this.met) this.watch(b, s);
-    this.since += dt;
-    if (this.met) this.sinceMet += dt;
-    if (this.playing) return;
-    // a slider beat goes on once its slider rests, not while it is dragged through the mark (owner, 2026-10-22)
-    if (b.wait?.kind === 'slide') {
-      const now = this.knobs(b)
-        .map((name) => s.game.run.sliders.get(name) ?? '')
-        .join(' ');
-      this.rest = now === this.seen ? this.rest + dt : 0;
-      this.seen = now;
-    }
-    if (b.auto && this.done && !this.last && (b.wait?.kind !== 'slide' || this.rest >= REST) && (!this.met || this.sinceMet >= (b.linger ?? 0))) {
-      this.go(this.at + 1);
-      return;
-    }
-    if (!this.done) {
-      this.idle += dt;
-      if (!this.offer && this.idle >= SHOW_ME_AFTER && !b.must) {
-        this.offer = true;
+    this.clock += real;
+    if (this.bubble) {
+      this.bubble.left -= real;
+      if (this.bubble.left <= 0) {
+        this.bubble = null;
         this.touch();
       }
     }
+    if (this.paused) {
+      this.pausedFor += real;
+      if (this.pausedFor >= PAUSED_AFTER && !this.pausedSaid) {
+        this.pausedSaid = true;
+        this.say('paused');
+      }
+      return;
+    }
+    const s = this.host.session();
+    this.mounted?.widget.frame?.(dt);
+    this.since += dt;
+    if (this.met) this.sinceMet += dt;
+    if (this.wordsShown) this.read += dt;
+    // a forced beat: a square speaks every BUBBLE_AFTER seconds until the visitor acts
+    if (this.forcing) {
+      const was = this.waited;
+      this.waited = Math.max(0, this.waited) + real;
+      if (b.bubble && Math.floor(this.waited / BUBBLE_AFTER) > Math.floor(Math.max(0, was) / BUBBLE_AFTER)) this.say(b.bubble);
+    } else if (this.waited >= 0) {
+      this.waited = -1;
+      this.touch();
+    }
+    if (!this.met) this.watch(b, s);
+    // a slider left alone: the film sets it (not forced)
+    const w = b.wait;
+    if (w?.kind === 'slide' && !this.met && w.after !== undefined && w.to !== undefined) {
+      this.untouched += dt;
+      if (this.untouched >= w.after) this.slide(w.name, w.to, 'film');
+    }
+    if (this.playing || !this.done) return;
+    if (this.met && this.sinceMet < (b.linger ?? 0)) return;
+    if (this.read < readingTime(this.plain)) return;
+    if (b.end) {
+      if (b.part === 0 && !this.completed) {
+        this.completed = true;
+        this.emit('learn_complete', { seed: this.seed });
+      }
+      return;
+    }
+    this.go(this.at + 1);
   }
 
   /** The beat's words, its {values} filled in from the yard (HTML: **new words** in <strong>). */
   get text(): string {
     const b = this.beat;
     if (!b) return '';
-    return fill(STORY.beats[b.key], this.host.session());
-  }
-
-  /**
-   * What the panel shows by now: every slider, button and chart the story has revealed so far (each stays, as
-   * the reader learns it), and the beat's mark; from a beat that reveals all, the whole panel, as Play has it (null).
-   */
-  get showing(): Showing | null {
-    const sliders = new Set<string>();
-    const controls = new Set<string>();
-    let charts: boolean | Set<string> = new Set<string>(this.host.session().charted);
-    // a beat that shows only its own: the rest put away while it lasts
-    if (this.beat?.controls?.only) return { sliders: [...(this.beat.controls.sliders ?? [])], controls: [...(this.beat.controls.buttons ?? [])], charts: false, marks: [] };
-    for (let k = 0; k <= this.at && k < this.beats.length; k++) {
-      const c = this.beats[k].controls;
-      if (!c) continue;
-      if (c.all) return null;
-      for (const s of c.sliders ?? []) sliders.add(s);
-      for (const b of c.buttons ?? []) controls.add(b);
-      if (c.charts === true) charts = true;
-      else if (c.charts && charts !== true) for (const k of c.charts) charts.add(k);
+    const s = this.host.session();
+    let words: string = STORY.beats[b.key];
+    const forms = STORY.forms[b.key];
+    if (forms && b.count === 'poor') {
+      const c = poorOf(s);
+      words = (c === 0 ? forms.zero : c === 1 ? forms.one : c === s.game.n ? forms.all : undefined) ?? words;
     }
-    const mark = this.beat?.controls?.mark;
-    return { sliders: [...sliders], controls: [...controls], charts: charts === true ? true : [...charts], marks: mark ? [mark] : [], ...(this.beat?.controls?.card ? { card: true } : {}) };
+    return fill(words, s);
   }
 
-  /** The beat's words as plain text (for screen readers and tests). */
+  /** The beat's words as plain text (for screen readers, the reading time and tests). */
   get plain(): string {
-    return this.text.replace(/<\/?strong>/g, '');
+    return this.text.replace(/<\/?strong>/g, '').replace(/&amp;/g, '&');
   }
 
-  /** How near its mark slider `name` snaps onto it: a share of its range. */
-  private snap(name: string): number {
-    const spec = this.host.session().game.panel.sliders.find((x) => x.name === name);
-    return SNAP * (spec ? spec.max - spec.min : 1);
+  /** What the panel shows: the beat's own sliders, and the card when it asks. */
+  get showing(): Showing {
+    const c = this.beat?.controls;
+    return { sliders: [...(c?.sliders ?? [])], controls: [], charts: false, marks: [], ...(c?.card ? { card: true } : {}) };
   }
 
-  /** The sliders a beat's slide wait is about. */
-  private knobs(b: Beat): string[] {
-    const w = b.wait;
-    if (w?.kind !== 'slide') return [];
-    if (w.name !== '*') return [w.name];
-    return [...(b.controls?.sliders ?? []), ...(b.controls?.program ? ['stake', 'tax'] : [])];
-  }
-
-  /**
-   * The reader acts on the page's own controls too (the panel's sliders, its Be a square): moved past where
-   * the beat began, or onto the mark (a slider near it is put on it), the wait is met; a new you, likewise.
-   */
-  private watch(b: Beat, s: Session): void {
-    const w = b.wait;
-    if (w?.kind === 'press' && w.name === 'be' && s.you && s.you !== this.youAt) {
-      this.satisfy();
-      return;
-    }
-    if (w?.kind !== 'slide') return;
-    for (const name of this.knobs(b)) {
-      const v = s.game.run.sliders.get(name);
-      if (v === undefined) continue;
-      if (w.to !== undefined) {
-        if (Math.abs(v - w.to) > this.snap(name)) this.left.add(name);
-        else if (v !== w.to) s.slide(name, w.to);
-        if ((s.game.run.sliders.get(name) ?? v) === w.to && this.tried(name, w.to)) this.satisfy();
-      } else if (Math.abs(v - (this.startValues.get(name) ?? v)) > 1e-9) this.satisfy();
-    }
+  /** Before and after, for a beat that compares: in words ready to show. */
+  get compare(): { readonly before: string; readonly after: string } | null {
+    const kind = this.beat?.controls?.compare;
+    if (!kind || !this.before || this.playing) return null;
+    const s = this.host.session();
+    if (kind === 'richest') return { before: money(this.before.richest), after: money(richestOf(s)) };
+    return { before: String(this.before.poor), after: String(poorOf(s)) };
   }
 
   // ——— internals ———
 
-  /** Slider `name` is at its mark `to` by the reader's hand: it started elsewhere, or has been off it this beat. */
-  private tried(name: string, to: number): boolean {
-    return this.left.has(name) || Math.abs((this.startValues.get(name) ?? to) - to) > 1e-9;
+  /** The visitor acts on the panel's own sliders too: one moved past where the beat began meets its wait. */
+  private watch(b: Beat, s: Session): void {
+    const w = b.wait;
+    if (w?.kind !== 'slide') return;
+    const v = s.game.run.sliders.get(w.name);
+    if (v !== undefined && Math.abs(v - (this.startValues.get(w.name) ?? v)) > 1e-9) {
+      this.answer('tax_rate', String(+v.toFixed(4)), { method: 'manual', tax: v });
+      this.satisfy();
+    }
+  }
+
+  private say(key: BubbleKey): void {
+    this.bubble = { key, left: BUBBLE_FOR };
+    this.touch();
   }
 
   private go(k: number): void {
     const b = this.beats[k];
     if (!b) return;
     this.cut(this.host.session());
-    this.pending = 0;
-    this.since = 0;
-    this.shown = false;
+    // the yard this beat starts from: built at once, or taken back as an earlier beat left it
+    if (b.enter) {
+      const s = new Session();
+      s.band = this.host.session().band;
+      s.runAtOnce('enter', linesOf(b.enter.replaceAll('{seed}', String(this.seed))));
+      this.host.setSession(s);
+    } else if (b.from) {
+      const cp = this.checkpoints[beatAt(b.from, this.beats)];
+      if (cp) {
+        const was = this.host.session();
+        const keep = (b.controls?.sliders ?? []).map((name) => [name, was.game.run.sliders.get(name)] as const);
+        this.restore(cp);
+        const s = this.host.session();
+        for (const [name, v] of keep) if (v !== undefined) s.slide(name, v);
+      }
+    }
     const s = this.host.session();
-    // the beat starts here: kept, so Back can play it again exactly
+    // before: the yard as `from` left it (a later beat that compares keeps it)
+    if (b.controls?.compare && b.from) this.before = { richest: richestOf(s), poor: poorOf(s) };
+    // the beat starts here: kept, so Back (and a later beat's `from`) can take it back exactly
     this.checkpoints[k] = { hash: s.share(), view: s.viewState() };
     this.at = k;
+    this.since = this.read = this.sinceMet = this.untouched = 0;
+    this.met = false;
+    this.waited = b.must ? 0 : -1;
+    this.bubble = null;
+    this.startValues = new Map([...s.game.run.sliders.entries()]);
+    this.rateAt = s.rate;
     this.ensureAnalytics();
-    if (!this.actsSeen.has(b.act)) {
-      this.actsSeen.add(b.act);
-      this.emit('learn_progress', { act: b.act + 1 });
+    if (!this.partsSeen.has(b.part)) {
+      this.partsSeen.add(b.part);
+      this.emit('learn_progress', { part: b.part, chapter: STORY.parts[b.part] });
     }
-    const question = b.wait?.kind === 'choose' ? 'prediction' : b.wait?.kind === 'pick' ? 'yard' : b.wait?.kind === 'fork' ? 'photos' : '';
+    const question = b.wait?.kind === 'choose' ? 'prediction' : b.wait?.kind === 'pick' ? 'yard' : b.wait?.kind === 'slide' ? 'tax_rate' : '';
     if (question && !this.questionsSeen.has(question)) {
       this.questionsSeen.add(question);
       this.emit('learn_choice_shown', { question });
     }
-    if (b.key === 'open' && !this.completed) {
-      this.completed = true;
-      this.emit('learn_complete', { skipped: this.skipped, assisted: this.usedHelp });
-    }
-    this.met = false;
-    this.sinceMet = 0;
-    this.offer = false;
-    this.idle = 0;
-    this.sweep = -1;
-    this.startValues = new Map([...s.game.run.sliders.entries()]);
-    this.left = new Set();
-    this.seen = '';
-    this.rest = 0;
-    this.splitAt = s.split;
-    this.youAt = s.you;
-    this.rateAt = s.rate;
-    const knobs = [...(b.controls?.sliders ?? []), ...(b.controls?.program ? ['stake', 'tax'] : [])];
-    for (const name of knobs) if (!this.startValues.has(name)) this.startValues.set(name, name === 'tax' ? s.game.rules.tax : s.game.rules.beta);
+    if (b.key === 'richest') this.emit('learn_reveal', { seed: this.seed, prediction: this.chosen ?? '', richest: Math.round(richestOf(s)), poor: poorOf(s) });
     // the widget first: it may hand the story another session, which the lines then play on
     if (b.widget) this.mountOrConfig(b.widget);
     else this.unmount();
@@ -563,7 +513,7 @@ export class StoryRunner {
     const s = Session.load(cp.hash);
     s.applyViewState(cp.view);
     // the yard as it was a moment ago: everyone goes from where they stand to the beat's places, nobody jumps
-    s.stage.takePlaces(this.host.session().stage);
+    if (s.game.n === this.host.session().game.n) s.stage.takePlaces(this.host.session().stage);
     this.host.setSession(s);
   }
 
@@ -597,8 +547,10 @@ export class StoryRunner {
   private event(e: WidgetEvent): void {
     if (this.mounted) this.told.set(this.mounted.name, e);
     const w = this.beat?.wait;
-    if (e.kind === 'picked' && w?.kind === 'pick') this.answer('yard', String(e.analytics?.yard_id ?? `position_${e.index}`), { ...e.analytics, method: 'manual' });
-    if ((e.kind === 'picked' && w?.kind === 'pick') || (e.kind === 'edited' && w?.kind === 'edit')) this.satisfy();
+    if (e.kind === 'picked' && w?.kind === 'pick') {
+      this.answer('yard', String(e.analytics?.yard_id ?? `position_${e.index}`), { ...e.analytics, method: 'manual' });
+      this.satisfy();
+    }
     this.touch();
   }
 
@@ -606,18 +558,21 @@ export class StoryRunner {
     if (this.met) return;
     this.met = true;
     this.sinceMet = 0;
-    this.offer = false;
+    this.waited = -1;
+    this.bubble = null;
     this.touch();
   }
 
   private ensureAnalytics(): void {
     if (this.analyticsRun) return;
     this.analyticsRun = ++runSequence;
+    this.clock = 0;
     this.emit('learn_start');
   }
 
   private emit(event: AnalyticsEvent, data: AnalyticsData = {}): void {
-    this.host.analytics?.(event, { ...data, run: this.analyticsRun });
+    if (!this.analyticsRun && event !== 'learn_start') return;
+    this.host.analytics?.(event, { ...data, run: this.analyticsRun, seconds: Math.round(this.clock) });
   }
 
   private answer(question: string, answer: string, data: AnalyticsData): void {
@@ -633,37 +588,38 @@ export class StoryRunner {
   }
 }
 
+/** An amount in dollars as Learn says it: whole dollars, a thousands comma; under a dollar, in words. */
+export function money(x: number): string {
+  return x < 1 ? STORY.ui.lessThan1 : `$${Math.round(x).toLocaleString('en-US')}`;
+}
+
+/** The richest person's money, in dollars. */
+export function richestOf(s: Session): number {
+  let top = 0;
+  for (let i = 0; i < s.game.n; i++) top = Math.max(top, s.dollarsOf(i));
+  return top;
+}
+
+/** How many have less than $10. */
+export function poorOf(s: Session): number {
+  let k = 0;
+  for (let i = 0; i < s.game.n; i++) if (s.dollarsOf(i) < POOR * 1600) k++;
+  return k;
+}
+
 /** Words with their {values} from the yard; **bold** as <strong>; anything else escaped. */
 export function fill(words: string, s: Session): string {
-  const t = statsOf(s.game.wealth);
-  const rules = s.game.rules;
-  const w = s.game.wealth;
-  let total = 0;
-  let top = 0;
-  for (let i = 0; i < w.length; i++) {
-    total += w[i];
-    if (w[i] > w[top]) top = i;
-  }
-  // the two players (the partners named, else the first two): the richer one's money over the poorer one's
-  const pair = s.pairs;
-  const [a, b] = pair && pair.length >= 2 ? [pair[0], pair[1]] : [0, 1];
-  const hi = Math.max(w[a] ?? 0, w[b] ?? 0);
-  const lo = Math.min(w[a] ?? 0, w[b] ?? 0);
-  const ratio = lo > 0 ? hi / lo : Infinity;
-  // 100 after a loss at the stake, then after a win: the poorer one's money, if it stays the poorer
-  const money = (x: number) => String(+x.toFixed(1));
+  const you = s.you?.i ?? -1;
+  let rank = 1;
+  if (you >= 0) for (let i = 0; i < s.game.n; i++) if (s.game.wealth[i] > s.game.wealth[you]) rank++;
   const values: Record<string, string> = {
-    gini: t.gini.toFixed(2),
-    // the Gini measured is the gap's share of the triangle: one square with everything fills all but its own step
-    ginimax: ((s.game.n - 1) / Math.max(1, s.game.n)).toFixed(2),
-    neff: t.neff >= 10 ? t.neff.toFixed(0) : t.neff.toFixed(1),
+    richest: money(richestOf(s)),
+    poor: String(poorOf(s)),
     n: String(s.game.n),
-    stake: share(rules.beta),
-    tax: share(rules.tax),
-    ratio: Number.isFinite(ratio) ? (ratio >= 10 ? ratio.toFixed(0) : ratio.toFixed(1)) : '∞',
-    top: share(total > 0 ? w[top] / total : 0),
-    lose: money(100 * (1 - rules.beta)),
-    back: money(100 * (1 - rules.beta) * (1 + rules.beta)),
+    tax: share(s.game.rules.tax),
+    stake: share(s.game.rules.beta),
+    money: you >= 0 ? money(s.dollarsOf(you)) : '',
+    rank: String(rank),
   };
   const escaped = words.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
   return escaped.replace(/\{(\w+)\}/g, (m, k: string) => values[k] ?? m).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');

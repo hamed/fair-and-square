@@ -142,6 +142,12 @@ export class StageView {
     this.facesFor = s.stage;
   }
 
+  /** World point to screen (client) px: where Learn's labels and speech bubbles go. */
+  toClient(x: number, y: number): [number, number] {
+    const rect = this.canvas.getBoundingClientRect();
+    return [rect.left + this.ox + x * this.scale, rect.top + this.oy - y * this.scale];
+  }
+
   /** Screen (client) point to world. */
   toWorld(clientX: number, clientY: number): [number, number] {
     const rect = this.canvas.getBoundingClientRect();

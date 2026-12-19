@@ -1106,21 +1106,228 @@ body {
   }
 }
 
-/* a guess in pictures: the two partners as they might end up */
+/* the guess in pictures: the yard as it might look after 4,000 rounds, each with its words and its key */
 .strip .choices {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  justify-content: center;
+  gap: 8px;
   pointer-events: auto;
 }
 
 .strip .choice {
-  inline-size: clamp(64px, 17vmin, 120px);
-  padding: 4px;
+  position: relative;
+  display: grid;
+  gap: 4px;
+  inline-size: clamp(96px, 24vmin, 180px);
+  padding: 6px 6px 5px;
   border: 1.5px solid var(--brown);
   border-radius: 0;
   background: var(--floor);
+  color: var(--brown);
+  font: inherit;
+  font-size: clamp(0.8rem, 0.6rem + 0.9vmin, 1.1rem);
   cursor: pointer;
+}
+
+.strip .choice .key {
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-start: 5px;
+  color: var(--muted);
+  font-size: 0.75em;
+}
+
+/* every 6 s while the guess waits, a ripple runs over the pictures, one after another */
+.strip .choices.pulse .choice {
+  animation: ripple 0.9s ease-out both;
+}
+
+.strip .choices.pulse .choice:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.strip .choices.pulse .choice:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes ripple {
+  0% {
+    transform: none;
+  }
+
+  35% {
+    transform: translateY(-6px);
+  }
+
+  100% {
+    transform: none;
+  }
+}
+
+/* the guess waits: the yard dims, so the pictures stand out */
+#stage {
+  transition: opacity 0.4s;
+}
+
+#stage.dim {
+  opacity: 0.55;
+}
+
+/* under the words: your guess, before and after (small, quiet) */
+.strip .extra {
+  display: contents;
+}
+
+.strip .note {
+  margin: 0;
+  padding-inline: 0.4em;
+  background: rgb(251 248 241 / 82%);
+  color: var(--muted);
+  font-size: clamp(0.85rem, 0.6rem + 1vmin, 1.2rem);
+}
+
+/* the two bets, four ways: what the caption names is lit */
+.strip .betsbox {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+
+.strip .bets {
+  border-collapse: collapse;
+  background: var(--floor);
+  font-size: clamp(0.8rem, 0.55rem + 1vmin, 1.15rem);
+  font-variant-numeric: tabular-nums;
+}
+
+.strip .bets :is(th, td) {
+  padding: 2px 10px;
+  border-block-end: 1px solid rgb(185 176 156 / 45%);
+  text-align: center;
+}
+
+.strip .bets th {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.strip .bets .average td {
+  border-block-start: 1.5px solid var(--brown);
+  font-weight: 700;
+}
+
+.strip .bets.lit-less .you.less,
+.strip .bets.lit-more .partner.more,
+.strip .bets.lit-average .average :is(.you, .partner) {
+  background: var(--tan);
+  color: var(--brown);
+  font-weight: 700;
+}
+
+/* a part's ways on: the main one first, filled */
+.strip .ways {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  pointer-events: auto;
+  animation: then 0.5s ease-out both;
+}
+
+.strip .ways[hidden] {
+  display: none;
+}
+
+.strip .way {
+  padding: 0.35em 0.9em;
+  border: 1.5px solid var(--brown);
+  border-radius: 0;
+  background: var(--floor);
+  color: var(--brown);
+  font: inherit;
+  font-size: clamp(0.85rem, 0.6rem + 1.1vmin, 1.25rem);
+  cursor: pointer;
+}
+
+.strip .way:hover {
+  background: #f6eedb;
+}
+
+.strip .way.main {
+  background: var(--brown);
+  color: var(--floor);
+}
+
+/* a square's words, when the visitor seems stuck: a speech bubble over it, its tail pointing down at it (under the
+   words, pointing up, when no square stands near); it never takes the pointer */
+.strip .bubble {
+  position: fixed;
+  z-index: 6;
+  max-inline-size: 15rem;
+  padding: 6px 11px;
+  border: 1.5px solid var(--brown);
+  background: #fffdf8;
+  color: var(--ink);
+  font: 16px/1.3 var(--serif);
+  box-shadow: 0 3px 10px rgb(0 0 0 / 15%);
+  pointer-events: none;
+  animation: pop 0.25s ease-out both;
+}
+
+.strip .bubble[hidden] {
+  display: none;
+}
+
+.strip .bubble::after {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-start: clamp(8px, var(--tail, 50%), calc(100% - 20px));
+  inline-size: 12px;
+  block-size: 12px;
+  border-block-end: 1.5px solid var(--brown);
+  border-inline-end: 1.5px solid var(--brown);
+  background: #fffdf8;
+  content: '';
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+.strip .bubble.under::after {
+  inset-block: auto 100%;
+  transform: translate(-50%, 50%) rotate(225deg);
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.92);
+  }
+}
+
+/* the squares' money in dollars, over each (Learn's tag command) */
+.tags {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.tags span {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  padding: 0 3px;
+  background: rgb(251 248 241 / 85%);
+  color: var(--brown);
+  font: 600 clamp(11px, 0.5rem + 0.8vmin, 16px) / 1.2 var(--sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.strip .choice:focus-visible,
+.strip .way:focus-visible {
+  outline: 3px solid var(--brown);
+  outline-offset: 2px;
 }
 
 .strip .choice svg {
@@ -1218,11 +1425,86 @@ body {
   white-space: nowrap;
 }
 
+/* what a tab or the name does, on mouse-over or keyboard focus (view/tip.ts): square-cornered, in the serif, like
+   the rest of the page; it never takes the pointer, so it cannot be clicked by accident */
+.tip {
+  position: fixed;
+  z-index: 65;
+  max-inline-size: 15rem;
+  padding: 5px 9px;
+  background: var(--ink);
+  color: var(--paper);
+  font: 15px/1.35 var(--serif);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 18%);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.tip.shown {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tip,
+  #stage {
+    transition: none;
+  }
+
+  .strip .choices.pulse .choice,
+  .strip .bubble,
+  .strip .ways {
+    animation: none;
+  }
+}
+
 /* the story's way about, where Play's run controls are: Back, the acts (numbered, each with its progress; named
    for screen readers and on hover), Show me, Next */
 .readerpanel .storyrow {
   border-block-end: 1px solid var(--faint);
   padding-block-end: 6px;
+}
+
+/* Learn's player, where Play's run controls are: Pause, Back, where the film is (not a control), Speed */
+.player {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block-start: 2px;
+}
+
+.player .where {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  min-inline-size: 0;
+}
+
+.player .part {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.8rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.player .line {
+  block-size: 3px;
+  background: rgb(185 176 156 / 45%);
+}
+
+.player .fill {
+  display: block;
+  block-size: 100%;
+  inline-size: 0;
+  background: var(--brown);
+  transition: inline-size 0.4s;
+}
+
+.readerpanel .player .speed {
+  padding-inline: 10px;
+  font-size: 0.85rem;
+  white-space: nowrap;
 }
 
 .storynav {

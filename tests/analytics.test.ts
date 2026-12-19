@@ -7,7 +7,6 @@ import { Session } from '../stage/console/session.ts';
 import { num } from '../model/ast.ts';
 import { options, preset, program, taxOf, tradeOf } from '../model/presets.ts';
 import { StoryRunner, type StoryHost } from '../stage/story/runner.ts';
-import { ACT_STARTS, BEATS } from '../stage/story/beats.ts';
 
 describe('optional analytics delivery', () => {
   it('buffers the first 100 events, copies their properties, and flushes in order when the script loads', () => {
@@ -134,71 +133,75 @@ describe('simulation summaries', () => {
 });
 
 describe('Learn event counting', () => {
-  function reader(beats = BEATS) {
+  function reader() {
     let s = new Session({ n: 16 });
     const events: { name: string; data: AnalyticsData }[] = [];
     const host: StoryHost = { session: () => s, setSession: (next) => { s = next; }, ended() {},
       analytics: (name, data) => { events.push({ name, data }); } };
-    return { r: new StoryRunner(host, {}, beats), events };
+    const r = new StoryRunner(host, {});
+    /** The film's frames until `stop` (at most two minutes). */
+    const roll = (stop: () => boolean) => {
+      for (let t = 0; t < 120 && !stop(); t += 1 / 30) {
+        r.frame(1 / 30);
+        s.frame(1 / 30);
+      }
+    };
+    return { r, events, roll };
   }
 
   it('counts first answers and revisions, not duplicate clicks or checkpoint restoration', () => {
-    const { r, events } = reader();
+    const { r, events, roll } = reader();
     r.start();
-    r.enterAct(1);
-    r.choose('left');
-    r.choose('left');
-    r.choose('right');
-    r.next();
+    roll(() => r.beat?.key === 'guess');
+    r.choose('400');
+    r.choose('400');
+    r.choose('1200');
     r.back();
-    r.choose('right');
+    r.choose('1200');
     const choices = events.filter((e) => e.name === 'learn_choice');
-    expect(choices.map((e) => [e.data.answer, e.data.attempt, e.data.method])).toEqual([['left', 1, 'manual'], ['right', 2, 'manual']]);
-    expect((choices[0].data.left_share as number) + (choices[0].data.right_share as number)).toBeCloseTo(0.5);
+    expect(choices.map((e) => [e.data.answer, e.data.attempt, e.data.method])).toEqual([['400', 1, 'manual'], ['1200', 2, 'manual']]);
     expect(events.filter((e) => e.name === 'learn_start')).toHaveLength(1);
     expect(events.filter((e) => e.name === 'learn_choice_shown')).toHaveLength(1);
-    expect(events.filter((e) => e.name === 'learn_progress' && e.data.act === 2)).toHaveLength(1);
+    expect(events.filter((e) => e.name === 'learn_progress' && e.data.part === 0)).toHaveLength(1);
   });
 
-  it('marks assisted predictions and starts answer attempts afresh on a new run', () => {
-    const { r, events } = reader();
-    r.enterAct(1);
-    r.showMe();
-    expect(events.find((e) => e.name === 'learn_choice')?.data).toMatchObject({ method: 'assisted', attempt: 1 });
-    r.start(BEATS.findIndex((b) => b.key === 'guess'));
-    r.choose('same');
-    const choices = events.filter((e) => e.name === 'learn_choice');
-    expect(choices[1].data).toMatchObject({ method: 'manual', attempt: 1 });
-    expect(choices[1].data.run).not.toBe(choices[0].data.run);
-  });
-
-  it('does not allow yard assistance or a Next bypass', () => {
-    const { r, events } = reader();
-    r.start(BEATS.findIndex((b) => b.key === 'which'));
-    r.showMe();
-    r.next();
-    expect(r.beat?.key).toBe('which');
-    expect(r.done).toBe(false);
-    expect(events.filter((e) => e.name === 'learn_choice' || e.name === 'learn_action')).toHaveLength(0);
-    expect(events.find((e) => e.name === 'learn_choice_shown')?.data.question).toBe('yard');
-  });
-
-  it('counts completion once with help and skip flags, without counting ordinary exits as completion', () => {
-    // A shortened last act keeps the flags test independent of animations and widget choices.
-    const beats = BEATS.map((b, k) => k === ACT_STARTS[3] ? { key: 'open' as const, act: 3 } : b);
-    const { r, events } = reader(beats);
+  it('the reveal carries the guess and the result; the film’s end is counted once, Run again and chapters each as theirs', () => {
+    const { r, events, roll } = reader();
     r.start();
-    r.skipAct();
-    r.showMe();
-    expect(events.filter((e) => e.name === 'learn_complete')).toHaveLength(0);
-    r.enterAct(3);
-    r.back();
-    r.enterAct(3);
-    const complete = events.filter((e) => e.name === 'learn_complete');
-    expect(complete).toHaveLength(1);
-    expect(complete[0].data).toMatchObject({ skipped: true, assisted: true });
-    expect(events.find((e) => e.name === 'learn_action' && e.data.action === 'skip_act')).toBeTruthy();
+    roll(() => r.beat?.key === 'guess');
+    r.choose('1200');
+    roll(() => r.beat?.key === 'fair' && !r.playing && r.beat.end === true && events.some((e) => e.name === 'learn_complete'));
+    expect(events.find((e) => e.name === 'learn_reveal')?.data).toMatchObject({ seed: 2026, prediction: '1200', richest: 1071, poor: 12 });
+    r.follow('again');
+    expect(events.find((e) => e.name === 'learn_rerun')?.data.seed).not.toBe(2026);
+    roll(() => r.beat?.key === 'fair' && !r.playing);
+    roll(() => false);
+    expect(events.filter((e) => e.name === 'learn_complete')).toHaveLength(1);
+    r.follow('why');
+    expect(events.find((e) => e.name === 'learn_chapter')?.data).toMatchObject({ chapter: 'Why did this happen?', source: 'fair' });
     r.end();
     expect(events.filter((e) => e.name === 'learn_complete')).toHaveLength(1);
+  });
+
+  it('counts the player: pause, back and speed', () => {
+    const { r, events, roll } = reader();
+    r.start();
+    roll(() => r.beat?.key === 'meet');
+    r.pause();
+    r.pause();
+    r.back();
+    r.setSpeed(1.5);
+    expect(events.filter((e) => e.name === 'learn_action').map((e) => e.data.action)).toEqual(['pause', 'pause', 'back', 'speed']);
+  });
+
+  it('which yard is shown as a question, and nothing answers it for the visitor', () => {
+    const { r, events, roll } = reader();
+    r.enterPart(4);
+    roll(() => r.beat?.key === 'veil-which');
+    roll(() => false);
+    expect(r.beat?.key).toBe('veil-which');
+    expect(r.done).toBe(false);
+    expect(events.filter((e) => e.name === 'learn_choice')).toHaveLength(0);
+    expect(events.find((e) => e.name === 'learn_choice_shown')?.data.question).toBe('yard');
   });
 });

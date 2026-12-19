@@ -13,7 +13,6 @@ import { formatRecipe } from '../stage/core/recipe.ts';
 import { statsOf } from '../stage/core/stats.ts';
 import { emptyScene } from '../stage/acts/scene.ts';
 import { lorenz } from '../stage/acts/guides.ts';
-import { fill } from '../stage/story/runner.ts';
 import { describeYard } from '../stage/story/yards.ts';
 import { STORY } from '../stage/story/words.en.ts';
 
@@ -59,10 +58,7 @@ describe('REVIEW-2026-10-20-FULL', () => {
     s.run('fx off');
     for (let k = 1; k < 4; k++) s.game.give(k, 0, 1);
     expect(statsOf(s.game.wealth).gini).toBeCloseTo(0.75, 6);
-    expect(fill('{ginimax}', s)).toBe('0.75');
-    // the words say so, not "1"
-    expect(STORY.beats.gini).toContain('{ginimax}');
-    expect(STORY.beats.gini).not.toMatch(/\b1 when one/);
+    // (Learn v2's Gini chapter, with its words, comes with the chart chapters: docs/learn-v2.md)
     // the gap drawn (between the stairs and the straight line) over the triangle under that line is the Gini
     for (const w of [[0.1, 0.2, 0.3, 0.4], [0.7, 0.1, 0.1, 0.1], [1e-9, 1e-9, 1e-9, 1]]) {
       const scene = emptyScene();

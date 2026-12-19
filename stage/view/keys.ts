@@ -10,11 +10,13 @@
 export type KeyTarget = 'console' | 'editor' | 'control' | 'slider' | 'page';
 /** The opening: fonts still loading, the logo held, unfolding, or over (or never shown). */
 export type OpeningState = 'waiting' | 'held' | 'unfolding' | 'none';
-type KeyAction = 'native' | 'start' | 'skip' | 'toggle-console' | 'focus-console' | 'play-pause' | 'slower' | 'faster' | 'story-next' | 'story-back' | 'none';
+type KeyAction = 'native' | 'start' | 'skip' | 'toggle-console' | 'focus-console' | 'play-pause' | 'slower' | 'faster' | 'story-pause' | 'story-back' | 'story-pick' | 'story-poke' | 'none';
 
 /**
- * In the Story, Space, Enter and the arrow that points the way the words read go on; the other arrow goes back
- * (`rtl`: a right-to-left page reads leftward). A focused control keeps Space and Enter, as everywhere.
+ * In Learn (a film: it goes on by itself), Space pauses and plays, the arrow that points back against the way the
+ * words read goes back (`rtl`: a right-to-left page reads leftward), and 1, 2, 3 pick one of the choices. Nothing
+ * skips ahead: Enter and the other arrow do nothing but tell (a poke: pressed again and again, a square says the
+ * film plays by itself). A focused control keeps Space and Enter, as everywhere.
  */
 export function keyAction(key: string, target: KeyTarget, opening: OpeningState, story = false, rtl = false): KeyAction {
   if (target === 'console') return key === '`' ? 'toggle-console' : 'none';
@@ -35,8 +37,10 @@ export function keyAction(key: string, target: KeyTarget, opening: OpeningState,
   if (story && !during) {
     const forward = rtl ? 'ArrowLeft' : 'ArrowRight';
     const backward = rtl ? 'ArrowRight' : 'ArrowLeft';
-    if (key === ' ' || key === 'Enter' || key === forward) return 'story-next';
+    if (key === ' ') return 'story-pause';
     if (key === backward) return 'story-back';
+    if (key === '1' || key === '2' || key === '3') return 'story-pick';
+    if (key === 'Enter' || key === forward) return 'story-poke';
   }
   if (key === ' ') return 'play-pause';
   if (key === '[') return 'slower';

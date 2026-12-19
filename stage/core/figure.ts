@@ -654,24 +654,43 @@ function bandOf(room: Room): [number, number] {
 
 /**
  * Partners named (Room.partners) in the middle of the band, a table apart (their stakes meet on it, each TABLE
- * from its own; the coin above); everyone else in a row along the band's bottom, watching. Rows are justified
- * across the yard.
+ * from its own; the coin above); everyone else in rows along the band's bottom, watching: as many to a row as fit
+ * with a gap between (Learn's 16: one row of 14 would overlap, and never settle). Rows are justified across the yard.
  */
 function watched(w: Float64Array, h: Float64Array, x: Float64Array, y: Float64Array, order: Int32Array, partners: number, lo: number, hi: number): void {
   const margin = 0.04;
   const watchers = Array.from(order.slice(2 * partners));
+  // as few rows as fit them with at least a margin between, as even as can be (14: 5, 5, 4, not 6, 6, 2)
+  const fits = (count: number) => {
+    for (let k = 0; k < watchers.length; k += count) {
+      const wide = watchers.slice(k, k + count).reduce((sum, i) => sum + w[i] + margin, margin);
+      if (wide > YARD && count > 1) return false;
+    }
+    return true;
+  };
+  let many = 1;
+  while (!fits(Math.ceil(watchers.length / many))) many++;
+  const per = Math.ceil(watchers.length / many);
+  const rows: number[][] = [];
+  for (let k = 0; k < watchers.length; k += per) rows.push(watchers.slice(k, k + per));
+  let base = lo + margin;
   let wTall = 0;
-  let wWide = 0;
-  for (const i of watchers) {
-    wTall = Math.max(wTall, h[i]);
-    wWide += w[i];
-  }
-  const wGap = (YARD - wWide) / (watchers.length + 1);
-  let wx = wGap;
-  for (const i of watchers) {
-    x[i] = wx;
-    y[i] = lo + margin + (wTall - h[i]) / 2;
-    wx += w[i] + wGap;
+  for (const row of rows) {
+    let tall = 0;
+    let wide = 0;
+    for (const i of row) {
+      tall = Math.max(tall, h[i]);
+      wide += w[i];
+    }
+    const gap = (YARD - wide) / (row.length + 1);
+    let wx = gap;
+    for (const i of row) {
+      x[i] = wx;
+      y[i] = base + (tall - h[i]) / 2;
+      wx += w[i] + gap;
+    }
+    base += tall + margin;
+    wTall += tall + (wTall > 0 ? margin : 0);
   }
   // the pairs: apart by both stakes (cut across, at the slider's most or a third, whichever is more) and a coin
   const units: { i: number; j: number; apart: number; wide: number }[] = [];

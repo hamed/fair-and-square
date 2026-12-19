@@ -5,6 +5,13 @@
 export const WORDS = {
   /** The tabs, by id (owner, 2026-10-21: Learn · Play · Build · Finds · About; the ids are the code's). */
   tabs: { story: 'Learn', play: 'Play', rules: 'Build', finds: 'Finds', about: 'About' },
+  /** What each does, on mouse-over or keyboard focus (owner, 2026-12-19): the tabs by id, and the name. Drafts. */
+  tips: {
+    story: 'How the game works, step by step.',
+    play: 'Run it yourself. Change the bet and the tax.',
+    rules: 'Write your own rules with blocks, and share them.',
+    byline: 'Who made this, and why. Opens in a new tab.',
+  },
   /** A shared yard's corner, when its link says who built it. */
   credit: 'This yard was built by {by}',
   /**

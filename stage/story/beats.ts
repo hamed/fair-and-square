@@ -1,62 +1,47 @@
 /**
- * The Story, beat by beat: what each beat does. One beat is one subtitle (words.en.ts, by `key`) and the console
- * lines that animate it (`run`, the stage's own script words: commands, `wait`, `until done`, `until round`,
- * `until gini`). Data only: the runner (runner.ts) knows no beat.
+ * Learn, beat by beat: what each beat does (docs/learn-v2.md). One beat is one caption (words.en.ts, by `key`)
+ * and the console lines that animate it (`run`, the stage's own script words: commands, `wait`, `until done`,
+ * `until round`). Data only: the runner (runner.ts) knows no beat.
  *
- * - `wait`: the beat does not go on until the reader acts (moves a slider, picks, drags, presses, edits).
- * - `controls`: what the strip shows under the words for that (sliders, choices, the line's twin, buttons).
- * - `widget`: a widget the beat mounts or configures (widgets.ts), by name; the runner never looks inside.
- * - `enter`: how to build the yard this beat starts from, when the story is entered here (an act's first beat);
- *   played at once.
- * - `auto`: goes on by itself when its lines are done (a beat whose animation runs on into the next one).
+ * Learn plays like a film: a beat goes on by itself once its lines are done and its caption has been read. Only
+ * two beats wait for the visitor (`must`): the guess and which yard. The film's end, and each chapter's, offers
+ * its ways on (`controls.menu`) and stays there.
  *
- * Game progress is counted (`until round`, `until gini`), never timed, so every reader sees the same run: a goal
- * stops play exactly there (play again before the next goal); play left running with no goal goes on while the
- * reader reads, as the script asks.
+ * - `enter`: a yard built at once as the beat starts (`{seed}`: the film's seed, 2026 or Run again's).
+ * - `from`: the yard as it was when that beat began (its checkpoint), the sliders as the visitor left them.
+ * - `wait`: what the beat waits for. A slider wait with `after` is not forced: untouched that long, the film sets
+ *   the slider itself.
+ * - `late`: its words show once its lines are done (they say what the lines did).
+ * - `count`: the caption's forms follow this count (words.en.ts `forms`).
+ *
+ * Game progress is counted (`until round`), never timed, so every visitor sees the same run.
  */
-import type { BeatKey, ChoiceKey } from './words.en.ts';
+import type { BeatKey, BubbleKey, ChoiceKey, MenuKey } from './words.en.ts';
 
 export type Wait =
-  /** A slider moved (`*`: any of the beat's); `to`: and set to this value (it snaps there within SNAP). */
-  | { readonly kind: 'slide'; readonly name: string; readonly to?: number }
   | { readonly kind: 'choose' }
-  /** The line guide dragged. */
-  | { readonly kind: 'drag' }
-  /** The two players' money shared another way (the wealth slider). */
-  | { readonly kind: 'split' }
-  /** A widget's pick (the four yards). */
+  /** A widget's pick (the three yards). */
   | { readonly kind: 'pick' }
-  /** One of the strip's two ways on (`controls.fork`): the next act, or past it. */
-  | { readonly kind: 'fork' }
-  /** A panel button pressed (Be a square: a new you). */
-  | { readonly kind: 'press'; readonly name: string }
-  /** The program edited (the blocks). */
-  | { readonly kind: 'edit' };
+  /** A slider moved; untouched for `after` seconds, the film sets it to `to` itself. */
+  | { readonly kind: 'slide'; readonly name: string; readonly after?: number; readonly to?: number };
 
 interface Controls {
   /** The program's sliders, by name: the panel shows them, where they are in Play. */
   readonly sliders?: readonly string[];
-  /** A mark on a slider: where to set it. */
-  readonly mark?: { readonly slider: string; readonly at: number };
+  /** The guess's answers, as pictures. */
   readonly choices?: readonly ChoiceKey[];
-  /** The line guide's twin: a range the keyboard can move. */
-  readonly line?: boolean;
-  /** The two players' money, shared between them by a slider in their colours, each on their side. */
-  readonly wealth?: boolean;
-  /** The panel's buttons the beat reveals, by their word (play, be). */
-  readonly buttons?: readonly ('play' | 'be')[];
-  /** The yard's program as a few plain blocks, its stake and tax numbers to nudge (the run goes on). */
-  readonly program?: boolean;
-  /** The panel's charts: all, or these kinds (the rest come as they are handed over: `handoff`). */
-  readonly charts?: boolean | readonly string[];
-  /** The whole panel, as Play has it: what the reader will have from here on. */
-  readonly all?: boolean;
-  /** Only this beat's controls for now (the panel's others put away while it lasts). */
-  readonly only?: boolean;
-  /** The picked square's card, as Play has it (you, once drawn). */
+  /** The ways on, at a part's end: the first is the main one. */
+  readonly menu?: readonly MenuKey[];
+  /** The guess the visitor made, in the yard's corner. */
+  readonly guessed?: boolean;
+  /** The two-bets table: its rows, then what is lit. */
+  readonly table?: 'rows' | 'less' | 'more' | 'average';
+  /** Before (the yard as `from` left it) and after, side by side: the richest's money, or how many are under $10. */
+  readonly compare?: 'richest' | 'poor';
+  /** The picked square's card, as Play has it. */
   readonly card?: boolean;
-  /** Two ways on, as buttons under the words: the next act, or past it to the one after (an act to take or skip). */
-  readonly fork?: boolean;
+  /** A link under the words. */
+  readonly link?: 'longRun';
 }
 
 /** Where a beat's words go: across the yard's top (default), or its top-left quarter (the rest a widget's). */
@@ -64,185 +49,130 @@ type WordsPlace = 'top' | 'quarter';
 
 export interface Beat {
   readonly key: BeatKey;
-  readonly act: number;
-  readonly run?: string;
+  readonly part: number;
   readonly enter?: string;
+  readonly from?: BeatKey;
+  readonly run?: string;
   readonly wait?: Wait;
   readonly controls?: Controls;
   readonly widget?: { readonly name: string; readonly [k: string]: unknown };
   readonly words?: WordsPlace;
-  readonly auto?: boolean;
-  /** A step of something slow: Next waits for it (it is never hurried). */
-  readonly steady?: boolean;
-  /** It goes on from the beat before (a step of the same act): Back goes to where that began. */
-  readonly continues?: boolean;
-  /** The reader must do it: Do it for me is never offered. */
+  readonly late?: boolean;
+  readonly count?: 'poor';
+  /** Forced: the film waits, cueing what to do, until the visitor does it. */
   readonly must?: boolean;
-  /** An `auto` beat met by the reader stays this many seconds before it goes on: what they did is seen to land. */
+  /** What a square says while a forced beat waits. */
+  readonly bubble?: BubbleKey;
+  /** Met, the beat stays this many seconds before it goes on: what the visitor did is seen to land. */
   readonly linger?: number;
+  /** The part ends here: its ways on show, and the film stays. */
+  readonly end?: boolean;
 }
 
-/** A slider within this share of its range of its mark snaps to it. */
-export const SNAP = 0.04;
+/** The film's luck for first visits (owner, 2026-12-19): the long video's seed, never chosen by its result. */
+export const SEED = 2026;
+/** The guess's pictures: the film's seed + 1 (the long video's rerun seed), at the round its richest reaches each amount. */
+export const PICTURE_SEED = 2027;
+export const PICTURE_ROUNDS: Readonly<Record<ChoiceKey, number>> = { '100': 0, '400': 307, '1200': 2548 };
+/** The film: 16 people, $100 each, a stake of 10% of the poorer one's money, no tax, 4,000 rounds. */
+export const N = 16;
+export const ROUNDS = 4000;
+/** "Less than $10": a share of the $1,600. */
+export const POOR = 10 / 1600;
+/** The fast-forward's pace, trades a second: 500 rounds a second with 16, about 8 s to round 4,000. */
+const RATE = 4000;
+/** How long the tax experiment runs. */
+export const TAX_ROUNDS = 100;
+/** The tax the film sets itself if the visitor leaves the slider alone. */
+export const TAX_DEFAULT = 0.02;
 
-/**
- * The story's luck. One seed for the whole yard of four: the first where, the players starting at SPLIT, one leads
- * from their 10th duel to their last (DUELS) with at least three times the other's money; and Act 2, everyone
- * trading after, reaches N_eff 3.05 after at least 12 rounds. tests/story.test.ts checks it is the first.
- */
-export const SEED = 5;
-/** Act 1 leaves the players unequal before their first trade: the left one with this share of the two's money. */
-export const SPLIT = 0.4;
-
-/** The two players' duels before the other two jump in, and the duel from which one leads. */
-export const DUELS = 31;
-export const LEAD_FROM = 10;
-
-/** The yard of four: two play (0 and 1), two watch. */
-const four = (beta: number) => `n 4; seed ${SEED}; rule beta ${beta}; rule tax 0`;
-/** Everyone out of sight, nothing playing, nothing on top: where an act built from scratch starts. */
-const clean = 'veil on; pause; fx chart off; guide off; stakes off; taxes off; divide off; glow off; badge off; be off; money off; meet off; speed 1; look manga; zoom yard';
-
-/** The tax the story sets (big enough to see a square's share go), and where the tax slider starts for trying it. */
-const TAX = 0.05;
-const TAX_START = 0.15;
-/** Trades and the tax shown, beat by beat, as fast as is still worth watching. */
-const shown = 'fx trade piece; fx tax on';
-/** `k` duels between the players, each shown whole, one after another. */
-const duels = (k: number) => Array.from({ length: k }, () => 'duel 0 1; until done').join('; ');
-/** N_eff where Act 2's watched trading stops. */
-export const NEFF_ACT2 = 3.05;
-/**
- * N_eff where Act 2's fast-forward stops: one of the four holds about four fifths of the money, the yard-sale's
- * end in sight (review 2026-10-29: the story never showed it). The photo's, a little lower, comes after a little
- * more trading in the box.
- */
-export const NEFF_LAPSE = 1.5;
-export const NEFF_PHOTO = 1.45;
-/** The fast-forward's pace, trades a second: with four squares, fifty rounds a second. */
-const LAPSE_RATE = 100;
-/** The yard as the players' duels leave it (DUELS of them), then everyone trading as Act 2 has them, fast-forward and all. */
-const unequal = `${four(0.1)}; meet 0 1; split ${SPLIT}; duel 0 1 ${DUELS}; meet off; room; play; until round 7; play; until neff ${NEFF_ACT2}; play; until neff ${NEFF_LAPSE}`;
+/** Everyone out of sight, nothing playing, nothing on top: where a yard built from scratch starts. */
+const clean = 'veil on; pause; fx chart off; guide off; stakes off; taxes off; divide off; glow off; badge off; be off; money off; meet off; tag off; dollars off; speed 1; look manga; zoom yard';
+/** The film's yard. */
+const film = (seed: string | number) => `n ${N}; seed ${seed}; rule beta 0.1; rule tax 0`;
+/** The film's game as played: the demo trade between squares 0 and 1, then the rounds. */
+const played = (rounds: number) => `${film('{seed}')}; room; finish; meet 0 1; duel 0 1; meet off; ${rounds ? `round ${rounds}; ` : ''}finish`;
 
 export const BEATS: readonly Beat[] = [
-  // ——— Act 1: two squares (and two watching) ———
-  { key: 'yard', act: 0, run: `${clean}; until done; fx trade toss; fx tax off; ${four(0.25)}; pose fold; finish` },
-  { key: 'money', act: 0, run: 'money fill; until done' },
-  { key: 'split', act: 0, run: 'money split; until done; room; until done' },
-  // they blush, shy, and smile with their eyes (^_^)
-  { key: 'hi', act: 0, run: 'face all camera 4; face all shy 3; face all glad; wait 1.2' },
-  { key: 'fair', act: 0, run: 'meet 0 1; face 0 glad; face 1 glad; face 2 curious; face 3 curious; until done' },
-  // their money need not be the same (owner, 2026-10-21): a slider in their colours shares it; its area, then its
-  // side, is the money; then they are left unequal, so "a share of what the poorer one has" means something
-  { key: 'bigger', act: 0, controls: { wealth: true } },
-  { key: 'uneven', act: 0, run: `split ${SPLIT}; until done` },
-  { key: 'table', act: 0, run: 'stakes on; wait 0.6' },
-  { key: 'stake', act: 0, run: 'glow stake poorer; wait 0.6' },
-  // moved: on to the next beat, once the slider rests; left at the mark: on again (owner, 2026-10-22)
-  { key: 'slider', act: 0, run: 'glow slider stake', controls: { sliders: ['stake'] }, wait: { kind: 'slide', name: 'stake' }, auto: true },
-  // try it and leave it at the mark, one beat (owner, 2026-10-22): the size of the stake as it moves, no number said
-  { key: 'try', act: 0, run: 'glow slider off', controls: { sliders: ['stake'], mark: { slider: 'stake', at: 0.1 } }, wait: { kind: 'slide', name: 'stake', to: 0.1 }, auto: true },
-  { key: 'coin', act: 0, run: 'glow off; speed 0.8; duel 0 1; stakes off; wait 1.75', auto: true },
-  { key: 'takes', act: 0, run: 'until done; speed 1' },
-  { key: 'trade', act: 0, run: 'face all camera 2; wait 0.8' },
+  // ——— the film: the opening ———
+  { key: 'yard', part: 0, run: `${clean}; until done; fx trade toss; fx tax off; ${film(SEED)}; pose fold; finish; money fill; until done; money split; until done; face all camera 3` },
+  { key: 'start', part: 0, run: 'face all glad; tag all; wait 2.4; tag off' },
+  { key: 'question', part: 0, run: 'room; until done' },
+  { key: 'meet', part: 0, run: 'meet 0 1; face 0 glad; face 1 glad; until done; tag 0 1' },
+  { key: 'bet', part: 0, run: 'stakes on; wait 0.8' },
+  // a real trade, before round 1: nothing is undone (owner, 2026-12-19)
+  { key: 'coin', part: 0, run: 'speed 0.8; duel 0 1; stakes off; until done; speed 1' },
+  { key: 'area', part: 0, run: 'glow body 0; glow body 1; wait 1.6; glow off' },
+  // a preview of their next bet: nothing is bet
+  { key: 'rule', part: 0, run: 'stakes on; glow stake poorer; wait 2.4; glow off; stakes off' },
+  { key: 'round', part: 0, run: 'tag off; meet off; room; until done; meet; until done; round; until done; meet; until done; round; until done' },
+  { key: 'guess', part: 0, controls: { choices: ['100', '400', '1200'] }, wait: { kind: 'choose' }, must: true, bubble: 'guess', linger: 1.2 },
+  // ——— the film: the result ———
+  { key: 'see', part: 0, run: `until done; fx trade off; badge round on; play ${RATE}; until round ${ROUNDS}; pause`, controls: { guessed: true } },
+  { key: 'richest', part: 0, run: 'face richest cheer 3', controls: { guessed: true } },
+  { key: 'poor', part: 0, run: `glow body under ${POOR}`, count: 'poor', controls: { guessed: true } },
+  { key: 'fair', part: 0, run: 'glow off; face all camera 2', controls: { guessed: true, menu: ['why', 'rule', 'yard', 'again'] }, end: true },
 
-  // ——— Act 2: many squares ———
-  {
-    key: 'guess',
-    act: 1,
-    enter: `${clean}; fx trade toss; fx tax off; ${four(0.1)}; room; meet 0 1; split ${SPLIT}; duel 0 1; finish; veil off`,
-    controls: { choices: ['left', 'same', 'right'] },
-    wait: { kind: 'choose' },
-    // picked, on by itself after a moment (review 2026-10-29: a pick that changed nothing on screen was clicked again)
-    auto: true,
-    linger: 1.2,
-  },
-  // a few whole trades, coin and all, quicker each time
-  { key: 'see', act: 1, run: `speed 1; ${duels(3)}; speed 1.5; ${duels(3)}` },
-  // then on, quicker, to the DUELS the luck was chosen for (Act 1's one, Let's see's six, these twelve, the rest): one
-  // leads from the LEAD_FROM-th to the last
-  { key: 'honest', act: 1, run: `speed 2; ${duels(6)}; speed 3; ${duels(6)}; speed 4; ${duels(DUELS - 1 - 6 - 12)}` },
-  // what the duels did, in the players' own numbers (review 2026-10-29: the guess was never answered)
-  { key: 'gap', act: 1, run: 'speed 1; face richest cheer 2' },
-  { key: 'invite', act: 1, run: 'meet off; face 2 cheer; face 3 cheer; room; until done' },
-  { key: 'pairs', act: 1, run: 'meet; until done' },
-  { key: 'together', act: 1, run: 'round; until done' },
-  { key: 'rounds', act: 1, run: 'speed 1.5; play; until round +3; speed 1' },
-  { key: 'stand', act: 1, run: 'until done; fx trade piece; room; until done; play; until round +3' },
-  { key: 'keep', act: 1, run: `speed 2; play; until round +4; speed 3; play; until neff ${NEFF_ACT2}; speed 1` },
-  // the end in sight (review 2026-10-29): rounds counted, trades at once, until one holds about four fifths
-  { key: 'lapse', act: 1, run: `until done; fx trade off; badge round on; play ${LAPSE_RATE}; until neff ${NEFF_LAPSE}; play auto; pause; fx trade piece` },
-  { key: 'most', act: 1, run: 'face richest cheer 3' },
-  // why, in numbers: the poorer one's stake is a share of its own money, so a loss and a win leave it lower
-  { key: 'why', act: 1 },
-  // the photos are a choice (review 2026-10-29: Act 3 lost most readers): take them, or go on to the tax
-  { key: 'photo', act: 1, run: 'until done; badge off; face all camera 4; wait 1', controls: { fork: true }, wait: { kind: 'fork' }, must: true },
+  // ——— why did this happen? two people, you and your partner: a worked example, not luck ———
+  { key: 'why-start', part: 1, enter: `${clean}; fx trade toss; fx tax off; n 2; seed ${SEED}; rule beta 0.1; rule tax 0; dollars 300; room; finish; meet 0 1; split 0.333333; finish; veil off; tag 0 1` },
+  { key: 'why-bet', part: 1, run: 'stakes on; wait 0.8' },
+  { key: 'why-lose', part: 1, run: 'speed 0.8; duel 0 1 win 1; stakes off; until done; speed 1' },
+  { key: 'why-ask', part: 1, run: 'stakes on; glow stake poorer; wait 1.2' },
+  { key: 'why-nine', part: 1, run: 'glow off; speed 0.8; duel 0 1 win 0; stakes off; until done; speed 1' },
+  { key: 'why-99', part: 1, run: 'face 0 rest 2' },
+  // back to $100 and $200 (two players are drawn the same height, each as wide as its money: owner, 2026-10-22)
+  { key: 'why-first', part: 1, run: 'split 0.333333; until done' },
+  { key: 'why-first-99', part: 1, run: 'speed 0.8; duel 0 1 win 0; until done; wait 0.6; duel 0 1 win 1; until done; speed 1' },
+  { key: 'why-four', part: 1, controls: { table: 'rows' } },
+  { key: 'why-less', part: 1, controls: { table: 'less' } },
+  { key: 'why-more', part: 1, controls: { table: 'more' } },
+  { key: 'why-average', part: 1, controls: { table: 'average' } },
+  { key: 'why-share', part: 1, run: 'split 0.333333; until done; glow stake poorer; stakes on; wait 2; stakes off; glow off' },
+  // the film's own game again, from everyone equal to round 4,000
+  { key: 'why-yard', part: 1, enter: `${clean}; fx trade off; fx tax off; ${played(0)}; veil off`, run: `badge round on; play ${RATE}; until round ${ROUNDS}; pause` },
+  { key: 'why-end', part: 1, run: `face richest cheer 3; glow body under ${POOR}`, controls: { link: 'longRun', menu: ['rule', 'yard'] }, end: true },
 
-  // ——— Act 3: photos ———
-  { key: 'bars', act: 2, enter: `${clean}; fx trade off; fx tax off; ${unequal}; finish; veil off`, run: 'fx trade off; logarea bar; until done' },
-  { key: 'stack', act: 2, run: 'desc stack; until done' },
-  { key: 'line', act: 2, run: 'guide line 0.35', controls: { line: true }, wait: { kind: 'drag' } },
-  // the chart in the bars: plain bars, their outline strong (the CCDF); then it goes to its square in the panel
-  { key: 'few', act: 2, run: 'guide line 0.7; wait 1.2; guide envelope; wait 1.6; handoff ccdf; wait 1.2' },
-  { key: 'box', act: 2, run: 'guide off; pose fold; until done' },
-  // trading in the box, shown, until the reader moves on (owner, 2026-10-21): each trade flying where they stand,
-  // the box re-packing as each lands; the photo then counts whatever N_eff it comes to (prints.ts)
-  { key: 'still', act: 2, run: `${shown}; fx chart on; speed 1; play` },
-  // side = money: every square's bottom edge lit, its side (owner: a highlight on the bottom edge of each)
-  { key: 'side', act: 2, run: 'pause; until done; fx chart off; squared still; until done; glow edge bottom' },
-  // big to small: the order the pile takes next, so little moves; the edges side by side, the box's bottom edge
-  { key: 'edge', act: 2, run: 'pose squared desc row; until done' },
-  { key: 'pack', act: 2, run: 'glow edge off; pose squared fold; until done' },
-  // the photo counted, then taken to the panel as its number, photographed (owner, 2026-10-22)
-  { key: 'neff', act: 2, run: 'neff; until done; wait 1.5; handoff neff; wait 1.5' },
-  // the running total, made of the squares, each as big as its side says (side = money, as they already are):
-  // sorted straight into a stack, poorest at the bottom (all of it is the box's height); then squeezed to one
-  // width (their heights kept) and pulled out into stairs
-  // side = money again: each one's left edge lit, its side, in its own colour
-  { key: 'lineup', act: 2, run: 'pose squared asc stack; until done; glow edge left' },
-  // a beat each, its words saying what it does (owner, 2026-10-22: the words did not match the action)
-  { key: 'tower', act: 2, run: 'glow edge off; pose tower; until done' },
-  { key: 'stairs', act: 2, run: 'pose stairs; until done' },
-  { key: 'curve', act: 2, run: 'guide lorenz; until done' },
-  // the even line as ghost squares; then the curve goes to its square in the panel
-  { key: 'even', act: 2, run: 'guide lorenz even; until done; wait 1.2; handoff lorenz; wait 1.2' },
-  // the gap shaded; the gauge (the triangle and the gap folded into bars beside the box); then to the panel
-  // the Gini in steps, each with its action (owner, 2026-10-22): the triangle's area, the gap's, their ratio
-  { key: 'triangle', act: 2, run: 'guide lorenz triangle; until done' },
-  { key: 'between', act: 2, run: 'guide lorenz gap; until done; wait 0.6; guide lorenz lift; until done' },
-  { key: 'gini', act: 2, run: 'guide lorenz label; until done; wait 1; handoff gini; wait 1.2' },
+  // ——— what if we change a rule? from the visitor's yard at round 4,000 ———
+  { key: 'tax-what', part: 2, enter: `${clean}; fx trade off; fx tax off; ${played(ROUNDS)}; veil off; badge round on`, controls: { sliders: ['tax'] } },
+  // not forced: untouched, the film sets 2% itself
+  { key: 'tax-choose', part: 2, from: 'tax-what', run: 'glow slider tax', controls: { sliders: ['tax'] }, wait: { kind: 'slide', name: 'tax', after: 6, to: TAX_DEFAULT } },
+  // one round of tax at the visitor's rate, shown: what a rate means
+  { key: 'tax-pay', part: 2, run: 'glow off; fx tax on; taxes on; until done; speed 0.6; levy; until levy pot', controls: { sliders: ['tax'] } },
+  { key: 'tax-split', part: 2, run: 'wait 0.4; until levy back; speed 1', controls: { sliders: ['tax'] } },
+  // the same yard, the same pairings and coin flips (the dice go by round): only the rate differs
+  { key: 'tax-result', part: 2, from: 'tax-what', run: `fx tax off; play 400; until round +${TAX_ROUNDS}; pause`, late: true, controls: { sliders: ['tax'], compare: 'richest' } },
+  { key: 'tax-poor', part: 2, run: `glow body under ${POOR}`, count: 'poor', controls: { sliders: ['tax'], compare: 'poor', menu: ['another', 'keep', 'taxwork'] }, end: true },
 
-  // ——— Act 4: tax, the veil, and blocks ———
-  { key: 'again', act: 3, enter: `${clean}; fx trade off; fx tax off; ${unequal}; pose fold; play; until neff ${NEFF_PHOTO}; finish; veil off`, run: `guide off; veil off; room; until done; ${shown}; speed 2; play`, controls: { charts: true } },
-  // the tax, as the stake was taught: what it is, its slider, try it, set it
-  // what each square would pay shows on it, cut and lifted as the stake was, following the slider: the rule seen
-  { key: 'tax', act: 3, run: `pause; until done; speed 1; ${shown}; rule tax ${TAX_START}; taxes on; until done` },
-  { key: 'taxslider', act: 3, run: 'glow slider tax', controls: { sliders: ['tax'] }, wait: { kind: 'slide', name: 'tax' }, auto: true },
-  { key: 'taxtry', act: 3, run: 'glow slider off', controls: { sliders: ['tax'], mark: { slider: 'tax', at: TAX } }, wait: { kind: 'slide', name: 'tax', to: TAX }, auto: true },
-  // one round of tax, slowly, a step at a time, each held until Next (levy.ts, its slices already off: all in the
-  // pot by 1.46 s, the pot in equal shares by 1.91, then dealt back)
-  { key: 'pay', act: 3, run: 'until done', steady: true },
-  // each step plays to its moment of the levy and holds there (`until levy`); the words come first, then the step
-  { key: 'pot', act: 3, run: 'speed 0.5; levy; until levy pot', steady: true, continues: true },
-  { key: 'share', act: 3, run: 'wait 0.8; until levy split', steady: true, continues: true },
-  { key: 'back', act: 3, run: 'wait 0.5; until levy back; speed 1', steady: true, continues: true },
-  { key: 'going', act: 3, run: `${shown}; speed 2; play; until round +6` },
-  { key: 'four', act: 3, run: 'veil on; divide on', widget: { name: 'yards', phase: 'show' }, words: 'quarter' },
-  { key: 'veil', act: 3, widget: { name: 'yards', phase: 'hop' }, words: 'quarter' },
-  // the reader chooses: nobody does it for them; chosen, on at once (owner, 2026-10-22)
-  { key: 'which', act: 3, widget: { name: 'yards', phase: 'pick' }, wait: { kind: 'pick' }, words: 'quarter', must: true, auto: true },
-  // the chosen yard grows into the yard; then chance picks who you are in it, and your card shows (owner, 2026-10-22)
-  { key: 'lottery', act: 3, widget: { name: 'yards', phase: 'grow' }, run: 'divide off; veil off; wait 1.2; room; until done; lottery; until done; glow button card-share', controls: { card: true } },
-  // a few plain blocks, not the editor: its numbers are the run's own sliders, so a change goes on from here
-  { key: 'blocks', act: 3, run: `${shown}; speed 2; play`, controls: { program: true, only: true } },
-  { key: 'number', act: 3, controls: { program: true, only: true }, wait: { kind: 'slide', name: '*' } },
-  // the panel as Play has it: what the reader has from here on; at the end, the way to pass it on and the way to
-  // who made it light too (docs/brand.md: peak-end)
-  { key: 'open', act: 3, run: 'speed 1; glow tab play; glow tab rules; glow button share; glow tab about; face all cheer 3', controls: { all: true } },
+  // ——— how does the tax work? four people, $400 ———
+  { key: 'taxwork-have', part: 3, enter: `${clean}; fx trade piece; fx tax on; n 4; seed ${SEED}; rule beta 0.1; rule tax 0.05; room; finish; give 0 3 0.15; give 1 2 0.05; finish; veil off; tag all` },
+  { key: 'taxwork-pay', part: 3, run: 'taxes on; until done; wait 0.6' },
+  { key: 'taxwork-paid', part: 3, run: 'speed 0.5; levy; until levy pot' },
+  { key: 'taxwork-split', part: 3, run: 'wait 0.6; until levy split' },
+  { key: 'taxwork-after', part: 3, run: 'wait 0.4; until levy back; speed 1' },
+  { key: 'taxwork-total', part: 3, controls: { menu: ['another', 'keep'] }, end: true },
+
+  // ——— which yard would you live in? three yards, each its own rules ———
+  { key: 'veil-yard', part: 4, enter: `${clean}; fx trade piece; fx tax on; ${film('{seed}')}; room; finish`, run: 'veil on; divide on', widget: { name: 'yards', phase: 'show' }, words: 'quarter' },
+  { key: 'veil-who', part: 4, widget: { name: 'yards', phase: 'hop' }, words: 'quarter' },
+  { key: 'veil-chance', part: 4, widget: { name: 'yards', phase: 'hop' }, words: 'quarter' },
+  // the visitor chooses: nobody does it for them
+  { key: 'veil-which', part: 4, widget: { name: 'yards', phase: 'pick' }, wait: { kind: 'pick' }, words: 'quarter', must: true, bubble: 'yard' },
+  // the chosen yard grows into the yard; chance picks who you are in it
+  { key: 'veil-card', part: 4, widget: { name: 'yards', phase: 'grow' }, run: 'divide off; veil off; wait 1.2; room; until done; lottery; until done', late: true, controls: { card: true, menu: ['draw', 'choose', 'own'] }, end: true },
 ];
 
-/** Each act's first beat. */
-export const ACT_STARTS: readonly number[] = BEATS.reduce<number[]>((starts, b, k) => (k === 0 || b.act !== BEATS[k - 1].act ? [...starts, k] : starts), []);
+/** Run again: the film's yard, everyone equal again, with a new seed (new pairings, new coin flips), ready to fast-forward. */
+export function rerunLines(seed: number): string {
+  return `${clean}; fx trade off; fx tax off; ${played(0).replace('{seed}', String(seed))}; veil off`;
+}
+
+/** Each part's first beat. */
+export const PART_STARTS: readonly number[] = BEATS.reduce<number[]>((starts, b, k) => (k === 0 || b.part !== BEATS[k - 1].part ? [...starts, k] : starts), []);
+
+/** The beat with this key. */
+export function beatAt(key: BeatKey, beats: readonly Beat[] = BEATS): number {
+  return beats.findIndex((b) => b.key === key);
+}
 
 /** A beat's lines, one command each. */
 export function linesOf(text: string | undefined): string[] {

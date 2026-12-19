@@ -1,370 +1,361 @@
 /**
- * The Story's screen: as little as can be beside Play's own. Over the yard's top: the words, large and centred,
- * and the guess when there is one (in pictures). Everything else is in the panel, where it is in Play: in place
- * of its run controls, a row to move about (back, the acts, Show me, Next); then the sliders and buttons the story
- * has revealed so far (the panel's own); last, the beat's own controls (the line's twin, the program as a few
- * blocks). A view: it shows what the runner says and forwards what the reader does. Every canvas action has a
- * control too, so a keyboard or a screen reader can do every beat.
+ * Learn's screen (docs/learn-v2.md): over the yard's top, one caption at a time, large and centred, and under it
+ * what the beat shows (the guess in pictures, your guess beside the result, the two-bets table, before and after,
+ * a part's ways on). In the panel, where Play's run controls are, the player: Back, Pause, Speed, and a thin line
+ * that shows where the film is (not a control). A square's speech bubble, when the visitor seems stuck. A view: it
+ * shows what the runner says and forwards what the visitor does; nothing here moves the film on.
  */
 import { FILLS, STROKES } from '../essay/agentStyle.ts';
 import { colourOf } from '../view/render.ts';
+import { Game } from '../core/game.ts';
 import type { Showing } from '../view/panel.ts';
-import { ACT_STARTS } from './beats.ts';
-import type { StoryRunner } from './runner.ts';
+import { N, PICTURE_ROUNDS, PICTURE_SEED } from './beats.ts';
+import { SPEEDS, money, type StoryRunner } from './runner.ts';
 import { STORY, type ChoiceKey } from './words.en.ts';
-import { programView, type ProgramView } from './program.ts';
 import { wear } from '../view/icons.ts';
 
 export class Strip {
   readonly root: HTMLElement;
-  /** Over the yard's top: the words and the guess. main.ts keeps the room clear of it. */
+  /** Over the yard's top: the words, and what the beat shows under them. main.ts keeps the room clear of it. */
   readonly say: HTMLElement;
-  /** The panel's rows the story lends it: its way about (first), its own controls (last). */
+  /** The player, in the panel where Play's run controls are. */
   readonly lead: HTMLElement;
+  /** The panel's last rows: the beat's own (none yet). */
   readonly controls: HTMLDivElement;
+  /** A square's words, when the visitor seems stuck: main.ts puts it over a square. */
+  readonly bubble: HTMLDivElement;
   readonly words: HTMLParagraphElement;
   private readonly spoken: HTMLParagraphElement;
+  private readonly extra: HTMLDivElement;
   private readonly guess: HTMLDivElement;
+  private readonly menu: HTMLDivElement;
   private readonly back: HTMLButtonElement;
-  private readonly next: HTMLButtonElement;
-  private readonly show: HTMLButtonElement;
-  private readonly acts: HTMLButtonElement[] = [];
-  private readonly progress: HTMLSpanElement[] = [];
+  private readonly pause: HTMLButtonElement;
+  private readonly speed: HTMLButtonElement;
+  private readonly fill: HTMLSpanElement;
+  private readonly partName: HTMLSpanElement;
   private readonly runner: () => StoryRunner | null;
   private choices: HTMLButtonElement[] = [];
-  private line: HTMLInputElement | null = null;
-  /** The wealth slider, while shown: its input, and how to show a share on it. */
-  private split: { input: HTMLInputElement; show: (f: number) => void } | null = null;
-  /** The program's blocks, while shown. */
-  private blocks: ProgramView | null = null;
-  private built = -1;
-  /** When the reader last moved one of the strip's controls (ms): until a moment after, the yard does not move it back. */
-  private touched = -Infinity;
   private seen = -1;
+  private at = -1;
   private text = '';
-  /** Whether the words' second part was shown at the last refresh. */
-  private second = true;
-  private at = 0;
+  private extraKey = '';
+  private bubbleKey = '';
+  private cue = -1;
 
   constructor(root: HTMLElement, runner: () => StoryRunner | null) {
     this.root = root;
     this.runner = runner;
     root.replaceChildren();
     this.say = el('div', 'say');
-    this.lead = el('div', 'storyrow');
     this.words = el('p', 'words');
     this.spoken = el('p', 'sr-only');
     this.spoken.setAttribute('aria-live', 'polite');
+    this.extra = el('div', 'extra');
     this.guess = el('div', 'choices');
     this.guess.hidden = true;
+    this.menu = el('div', 'ways');
+    this.menu.hidden = true;
+    this.say.append(this.words, this.extra, this.guess, this.menu);
+    this.bubble = el('div', 'bubble');
+    this.bubble.hidden = true;
+    this.bubble.setAttribute('aria-hidden', 'true');
     this.controls = el('div', 'controls storycontrols');
+    // nothing of its own yet: hidden, so an empty Controls box does not show
     this.controls.hidden = true;
-    const nav = el('nav', 'storynav');
-    nav.setAttribute('aria-label', STORY.ui.story);
-    this.back = button('back', () => this.runner()?.back());
-    // the arrows, well known (owner, 2026-10-22: icons where clear); their words for screen readers and on hover
-    wear(this.back, 'back', STORY.ui.back);
-    const list = el('ol', 'acts');
-    list.setAttribute('aria-label', STORY.ui.acts);
-    STORY.acts.forEach((name, a) => {
-      const item = el('li', '');
-      // its number, its progress; its name on hover and to a screen reader
-      const b = button('act', () => this.runner()?.enterAct(a));
-      const number = el('span', 'number');
-      number.textContent = String(a + 1);
-      const bar = el('span', 'bar');
-      const fillBar = el('span', 'fill');
-      bar.append(fillBar);
-      b.append(number, bar);
-      b.setAttribute('aria-label', name);
-      b.title = name;
-      item.append(b);
-      list.append(item);
-      this.acts.push(b);
-      this.progress.push(fillBar);
+    root.append(this.say, this.spoken, this.bubble);
+
+    // the player: Back, Pause, Speed, and where the film is (not a control: no scrubbing, no accidental jump)
+    this.lead = el('div', 'storyrow');
+    const bar = el('div', 'player');
+    this.back = el('button', 'control');
+    this.back.type = 'button';
+    wear(this.back, 'restart', STORY.ui.back);
+    this.back.addEventListener('click', () => this.runner()?.back());
+    this.pause = el('button', 'control');
+    this.pause.type = 'button';
+    wear(this.pause, 'pause', STORY.ui.pause);
+    this.pause.addEventListener('click', () => this.runner()?.pause());
+    this.speed = el('button', 'control speed');
+    this.speed.type = 'button';
+    this.speed.addEventListener('click', () => {
+      const r = this.runner();
+      if (!r) return;
+      const k = SPEEDS.indexOf(r.speed as (typeof SPEEDS)[number]);
+      r.setSpeed(SPEEDS[(k + 1) % SPEEDS.length]);
     });
-    this.show = button('showme', () => this.runner()?.showMe());
-    this.show.textContent = STORY.ui.showMe;
-    this.show.disabled = true;
-    this.next = button('next', () => this.runner()?.next());
-    wear(this.next, 'next', STORY.ui.next);
-    nav.append(this.back, list, this.show, this.next);
-    this.say.append(this.words, this.guess);
-    this.lead.append(nav);
-    root.append(this.say, this.spoken);
+    const where = el('div', 'where');
+    where.setAttribute('role', 'progressbar');
+    where.setAttribute('aria-label', STORY.ui.where);
+    where.setAttribute('aria-valuemin', '0');
+    where.setAttribute('aria-valuemax', '100');
+    this.partName = el('span', 'part');
+    const line = el('span', 'line');
+    this.fill = el('span', 'fill');
+    line.append(this.fill);
+    where.append(this.partName, line);
+    bar.append(this.pause, this.back, where, this.speed);
+    this.lead.append(bar);
   }
 
-  /** What the panel shows by now (the runner's). */
+  /** A new runner: everything is built again. */
   reset(): void {
-    this.seen = -1;
-    this.built = -1;
+    this.seen = this.at = -1;
+    this.text = this.extraKey = this.bubbleKey = '';
   }
 
+  /** What the panel shows for the beat. */
   get showing(): Showing | null {
     return this.runner()?.showing ?? null;
   }
 
-  /** Each frame: words, the guess, the beat's controls and the bar as the runner has them. */
-  update(now: number): void {
+  /** Each frame: what the runner says, shown. */
+  update(_now: number): void {
     const r = this.runner();
     if (!r || !r.beat) return;
+    if (r.at !== this.at) {
+      this.at = r.at;
+      this.build(r);
+    }
+    // the words: a late beat's once its lines are done; values as the yard has them
+    const text = r.wordsShown ? r.text : '';
+    if (text !== this.text) {
+      this.text = text;
+      this.words.innerHTML = text ? text.replace(/(^|<\/strong>)([^<]+)/g, '$1<span class="ink">$2</span>').replace(/<strong>/g, '<strong class="ink">') : '';
+      if (text) this.spoken.textContent = r.plain;
+    }
+    this.showExtra(r);
     if (r.revision !== this.seen) {
       this.seen = r.revision;
-      if (this.built !== r.at) this.build(r);
       this.state(r);
     }
-    // words with live values: refreshed a few times a second (screen readers hear them once, per beat)
-    if (now - this.at > 400 || this.built !== r.at || r.second !== this.second) {
-      this.at = now;
-      // in two parts, the second when the runner says (it fades in); its place kept till then, so nothing moves.
-      // A beat that asks for something: the second part takes the first's place once it is done (owner,
-      // 2026-10-22: "Slide the line" gives way to what the line shows)
-      const [first, then] = r.text.split('\n');
-      const ink = (w: string) => `<span class="ink">${w}</span>`;
-      const text =
-        then === undefined
-          ? ink(first)
-          : r.beat.wait
-            ? `<span class="swap"><span class="${r.second ? 'gone' : ''}">${ink(first)}</span><span class="then${r.second ? '' : ' later'}">${ink(then)}</span></span>`
-            : ink(`${first}<span class="then${r.second ? '' : ' later'}"><br>${then}</span>`);
-      if (text !== this.text) {
-        this.text = text;
-        this.words.innerHTML = text;
+    // the forced beat's cues: the choices breathe; every 6 s, a pulse runs over them
+    const waiting = r.waited >= 0 && !r.paused;
+    this.guess.classList.toggle('hint', waiting);
+    const cue = waiting ? Math.floor(r.waited / 6) : -1;
+    if (cue !== this.cue) {
+      this.cue = cue;
+      if (cue > 0) {
+        this.guess.classList.remove('pulse');
+        void this.guess.offsetWidth;
+        this.guess.classList.add('pulse');
       }
-      this.second = r.second;
     }
-    const settled = now - this.touched > 400;
-    if (this.line) {
-      const g = r.session.guide;
-      if (g?.kind === 'line' && settled && Number(this.line.value) !== g.f) this.line.value = String(g.f);
-    }
-    if (this.blocks && settled) this.blocks.refresh();
-    // the wealth slider follows the yard (Do it for me, a link), unless it is being moved
-    if (this.split && settled) {
-      const f = r.session.split;
-      if (Number.isFinite(f) && Math.abs(Number(this.split.input.value) - f) > 0.004) this.split.show(Math.round(f * 100) / 100);
-    }
-    this.next.classList.toggle('ready', r.ready);
+    const p = Math.round(100 * r.progress);
+    this.fill.style.inlineSize = `${p}%`;
+    this.fill.parentElement?.parentElement?.setAttribute('aria-valuenow', String(p));
   }
 
-  /** Focus on Next: where a keyboard goes on from. */
+  /** Focus for a keyboard: the pause button (Space pauses anywhere). */
   focus(): void {
-    this.next.focus();
+    this.pause.focus({ preventScroll: true });
   }
 
-  /** The guess (in the words' place) and the beat's own controls (in the side column). */
   private build(r: StoryRunner): void {
-    // a keyboard in the story stays in it: on what a waiting beat asks for, else on Next
-    const active = document.activeElement;
-    const keyboard = !active || active === document.body || this.root.contains(active) || !!active.closest('#panel');
-    this.built = r.at;
-    this.guess.replaceChildren();
-    this.controls.replaceChildren();
-    this.choices = [];
-    this.line = null;
-    this.split = null;
-    this.blocks?.dispose();
-    this.blocks = null;
     const b = r.beat!;
     const c = b.controls;
-    const session = r.session;
-    if (c?.choices?.length) {
-      // the guess in pictures: the two players as they might end up (no reading needed), each picture on its own
-      // player's side, the same in the middle; the words are for screen readers
-      const pairs = session.pairs;
-      const [a, p] = pairs && pairs.length >= 2 ? [pairs[0], pairs[1]] : [0, 1];
-      const [left, right] = session.stage.x[a] <= session.stage.x[p] ? [a, p] : [p, a];
-      for (const key of c.choices) {
-        const choice = button('choice', () => this.runner()?.choose(key));
-        choice.dataset.key = key;
-        choice.setAttribute('aria-pressed', 'false');
-        choice.setAttribute('aria-label', STORY.choices[key as ChoiceKey]);
-        choice.title = STORY.choices[key as ChoiceKey];
-        choice.append(picture(key, left, right));
-        this.guess.append(choice);
-        this.choices.push(choice);
-      }
-    }
-    if (c?.fork) {
-      // two ways on, in words: the next act, or past it
-      const on = button('fork', () => this.runner()?.fork('on'));
-      on.textContent = STORY.ui.photos;
-      const skip = button('fork', () => this.runner()?.fork('skip'));
-      skip.textContent = STORY.ui.skipPhotos;
-      this.guess.append(on, skip);
-    }
-    this.guess.hidden = !this.guess.childElementCount;
-    if (c?.line) {
-      const label = el('label', 'slider line');
-      const span = el('span', 'name');
-      span.textContent = STORY.ui.lineControl;
-      const input = document.createElement('input');
-      input.type = 'range';
-      input.min = '0';
-      input.max = '1';
-      input.step = '0.01';
-      input.setAttribute('aria-label', STORY.ui.lineControl);
-      const g = session.guide;
-      input.value = String(g?.kind === 'line' ? g.f : 0.5);
-      input.addEventListener('input', () => {
-        this.touched = performance.now();
-        this.runner()?.line(Number(input.value));
+    this.partName.textContent = STORY.parts[b.part];
+    // the guess, as pictures: what the yard might look like after 4,000 rounds
+    this.choices = [];
+    this.guess.replaceChildren();
+    this.guess.hidden = !c?.choices;
+    for (const [k, key] of (c?.choices ?? []).entries()) {
+      const button = el('button', 'choice');
+      button.type = 'button';
+      button.append(picture(key));
+      const label = el('span', 'label');
+      label.textContent = STORY.choices[key];
+      const number = el('span', 'key');
+      number.textContent = String(k + 1);
+      number.setAttribute('aria-hidden', 'true');
+      button.append(label, number);
+      button.setAttribute('aria-label', `${STORY.choices[key]}. ${STORY.pictures[key]}`);
+      button.addEventListener('click', () => {
+        r.input('mouse');
+        r.choose(key);
       });
-      label.append(span, input);
-      this.controls.append(label);
-      this.line = input;
+      this.choices.push(button);
+      this.guess.append(button);
     }
-    if (c?.wealth) this.controls.append(this.wealth(r));
-    if (c?.program) this.controls.append(this.program(r));
-    this.controls.hidden = !this.controls.childElementCount;
-    if (keyboard) {
-      const w = b.wait;
-      const target =
-        w?.kind === 'slide' && w.name !== '*'
-          ? document.querySelector<HTMLElement>(`#panel .slider[data-slider="${w.name}"] input`)
-          : w?.kind === 'press'
-            ? document.querySelector<HTMLElement>(`#panel [data-control="${w.name}"]`)
-            : w
-              ? (this.guess.querySelector<HTMLElement>('button') ?? this.controls.querySelector<HTMLElement>('input, button'))
-              : null;
-      // the panel shows the beat's controls on its next frame
-      if (target) requestAnimationFrame(() => requestAnimationFrame(() => target.focus()));
-      else if (!this.lead.contains(document.activeElement)) this.next.focus();
+    // a part's ways on: the main one first
+    this.menu.replaceChildren();
+    this.menu.hidden = true;
+    for (const [k, way] of (c?.menu ?? []).entries()) {
+      const button = el('button', k === 0 ? 'way main' : 'way');
+      button.type = 'button';
+      button.textContent = STORY.menu[way];
+      button.addEventListener('click', () => r.follow(way));
+      this.menu.append(button);
     }
-    // screen readers hear the beat once, with where it is
-    const where = STORY.ui.where.replace('{k}', String(r.at + 1)).replace('{n}', String(r.beats.length));
-    this.spoken.textContent = `${r.plain} (${where})`;
+    this.extraKey = '';
   }
 
-  /**
-   * The wealth slider (owner, 2026-10-21): the two players' money shared, 25/75 … 50/50 … 75/25; its track in their
-   * colours, the left one's on the left as they stand in the yard, each as long as its share.
-   */
-  private wealth(r: StoryRunner): HTMLElement {
-    const label = el('label', 'slider line wealth');
-    const span = el('span', 'name');
-    span.textContent = STORY.ui.wealthControl;
-    const input = document.createElement('input');
-    input.type = 'range';
-    input.min = '0.25';
-    input.max = '0.75';
-    input.step = '0.01';
-    input.setAttribute('aria-label', STORY.ui.wealthControl);
-    const value = document.createElement('output');
-    const players = r.session.players();
-    if (players) {
-      input.style.setProperty('--left', STROKES[colourOf(players[0])]);
-      input.style.setProperty('--right', STROKES[colourOf(players[1])]);
+  /** What shows under the words besides the guess: your guess, before and after, the two-bets table. */
+  private showExtra(r: StoryRunner): void {
+    const c = r.beat?.controls;
+    const compare = r.compare;
+    const done = !r.playing;
+    const key = `${r.at}|${c?.guessed ? r.chosen : ''}|${c?.table ?? ''}|${compare ? `${compare.before}>${compare.after}` : ''}|${done && r.beat?.end ? 'end' : ''}`;
+    if (key === this.extraKey) return;
+    this.extraKey = key;
+    const parts: HTMLElement[] = [];
+    if (c?.guessed && r.chosen) {
+      const p = el('p', 'note');
+      p.textContent = `${STORY.ui.yourGuess}: ${STORY.choices[r.chosen]}`;
+      parts.push(p);
     }
-    let sent = 0;
-    const show = (f: number) => {
-      input.value = String(f);
-      input.style.setProperty('--at', `${(100 * (f - 0.25)) / 0.5}%`);
-      value.textContent = `${Math.round(100 * f)}% · ${Math.round(100 * (1 - f))}%`;
-    };
-    input.addEventListener('input', () => {
-      this.touched = performance.now();
-      show(Number(input.value));
-      if (performance.now() - sent < 120) return;
-      sent = performance.now();
-      this.runner()?.split(Number(input.value));
-    });
-    input.addEventListener('change', () => this.runner()?.split(Number(input.value)));
-    show(Number.isFinite(r.session.split) ? r.session.split : 0.5);
-    this.split = { input, show };
-    label.append(span, input, value);
-    return label;
+    if (compare) {
+      const p = el('p', 'note compare');
+      p.textContent = `${STORY.ui.before}: ${compare.before} · ${STORY.ui.after}: ${compare.after}`;
+      parts.push(p);
+    }
+    if (c?.table) parts.push(table(c.table));
+    this.extra.replaceChildren(...parts);
+    // a part's ways on show once its last lines are done
+    this.menu.hidden = !(r.beat?.end && done && this.menu.childElementCount > 0);
   }
 
-  /**
-   * The yard's program in the Rules drawer's own blocks, its panel blocks left out (program.ts), loaded when first
-   * shown: a number that was a slider moves it; any other change is a new program.
-   */
-  private program(r: StoryRunner): HTMLElement {
-    const host = el('div', 'program');
-    host.setAttribute('role', 'group');
-    host.setAttribute('aria-label', STORY.ui.blocks.program);
-    const at = this.built;
-    void programView(host, () => r.session, () => {
-      this.touched = performance.now();
-      this.runner()?.edited();
-    }).then((view) => {
-      // the beat moved on while Blockly loaded: not shown after all
-      if (this.built !== at) view.dispose();
-      else this.blocks = view;
-    });
-    return host;
-  }
-
-  /** What changes within a beat: the guess made, Show me, the acts' progress, Back and Next. */
   private state(r: StoryRunner): void {
-    const chosen = r.chosen.get(r.at);
-    for (const c of this.choices) c.setAttribute('aria-pressed', String(c.dataset.key === chosen));
-    this.show.hidden = false;
-    this.show.disabled = !r.offer || r.done || r.beat?.wait?.kind === 'pick';
-    const hint = r.offer && !r.done;
-    this.controls.classList.toggle('hint', hint);
-    this.guess.classList.toggle('hint', hint);
-    this.back.disabled = r.at <= 0;
-    const face = r.last ? 'play' : 'next';
-    if (this.next.dataset.face !== face) {
-      this.next.dataset.face = face;
-      wear(this.next, face, r.last ? STORY.ui.play : STORY.ui.next);
+    for (const [k, button] of this.choices.entries()) button.setAttribute('aria-pressed', String(r.beat?.controls?.choices?.[k] === r.chosen));
+    wear(this.pause, r.paused ? 'play' : 'pause', r.paused ? STORY.ui.play : STORY.ui.pause);
+    this.pause.classList.toggle('glow', r.paused);
+    const name = r.speed < 1 ? STORY.ui.slow : r.speed > 1 ? STORY.ui.fast : STORY.ui.normal;
+    this.speed.textContent = `${STORY.ui.speed}: ${name}`;
+    // a square's words: by how the visitor last used the page
+    const said = r.bubble ? STORY.bubbles[r.bubble.key][r.device] : '';
+    if (said !== this.bubbleKey) {
+      this.bubbleKey = said;
+      this.bubble.textContent = said;
+      this.bubble.hidden = !said;
+      // a screen reader hears it once
+      if (said) this.spoken.textContent = said;
     }
-    this.next.setAttribute('aria-disabled', String(!r.done));
-    this.next.disabled = !r.done;
-    const act = r.act;
-    this.acts.forEach((b, a) => {
-      // the act's number; in the current one, the beat's too (3·4): a reference to point at a moment
-      const number = b.querySelector('.number')!;
-      const ref = a === act ? `${a + 1}·${r.at - ACT_STARTS[a] + 1}` : String(a + 1);
-      if (number.textContent !== ref) number.textContent = ref;
-      b.classList.toggle('current', a === act);
-      b.setAttribute('aria-current', a === act ? 'step' : 'false');
-      const from = ACT_STARTS[a];
-      const to = ACT_STARTS[a + 1] ?? r.beats.length;
-      const done = a < act ? 1 : a > act ? 0 : (r.at - from + 1) / (to - from);
-      this.progress[a].style.inlineSize = `${Math.round(100 * done)}%`;
-    });
+  }
+
+  /** Where the bubble points: the thing to do (the choices, the pause button), or null (nothing to point at). */
+  get target(): DOMRect | null {
+    const r = this.runner();
+    if (!r?.bubble) return null;
+    if (r.bubble.key === 'paused') return this.pause.getBoundingClientRect();
+    if (r.bubble.key === 'guess' && !this.guess.hidden) return this.guess.getBoundingClientRect();
+    return this.words.getBoundingClientRect();
+  }
+
+  /** The guess by its number (keys 1, 2, 3). */
+  pick(k: number): boolean {
+    const r = this.runner();
+    const key = r?.beat?.controls?.choices?.[k];
+    if (!r || !key) return false;
+    r.input('key');
+    r.choose(key);
+    return true;
   }
 }
 
-/** Two squares in the partners' colours, sized as a guess says they end: the left bigger, the right, or the same. */
-function picture(key: string, a: number, b: number): SVGSVGElement {
+/** The two bets, four ways (Why): each row a way, then the averages; what the caption names is lit. */
+function table(lit: 'rows' | 'less' | 'more' | 'average'): HTMLElement {
+  const T = STORY.table;
+  const rows: [string, string, number, number][] = [
+    [T.lose, T.lose, 81, 219],
+    [T.lose, T.win, 99, 201],
+    [T.win, T.lose, 99, 201],
+    [T.win, T.win, 121, 179],
+  ];
+  const t = el('table', `bets lit-${lit}`);
+  const head = el('tr', '');
+  for (const h of [T.first, T.second, T.you, T.partner]) {
+    const th = el('th', '');
+    th.textContent = h;
+    th.scope = 'col';
+    head.append(th);
+  }
+  t.append(head);
+  for (const [first, second, you, partner] of rows) {
+    const tr = el('tr', '');
+    const cells: [string, string][] = [
+      [first, ''],
+      [second, ''],
+      [`$${you}`, you < 100 ? 'you less' : 'you'],
+      [`$${partner}`, partner > 200 ? 'partner more' : 'partner'],
+    ];
+    for (const [text, cls] of cells) {
+      const td = el('td', cls);
+      td.textContent = text;
+      tr.append(td);
+    }
+    t.append(tr);
+  }
+  const avg = el('tr', 'average');
+  for (const [text, cls] of [
+    [T.average, ''],
+    ['', ''],
+    ['$100', 'you'],
+    ['$200', 'partner'],
+  ] as const) {
+    const td = el('td', cls);
+    td.textContent = text;
+    avg.append(td);
+  }
+  t.append(avg);
+  const wrap = el('div', 'betsbox');
+  const note = el('p', 'note');
+  note.textContent = T.chance;
+  wrap.append(t, note);
+  return wrap;
+}
+
+/** The yards the pictures show (seed 2027, 16 people, a 10% stake), each by its rounds: worked out once. */
+const shown = new Map<ChoiceKey, Float64Array>();
+function wealthAt(key: ChoiceKey): Float64Array {
+  let w = shown.get(key);
+  if (!w) {
+    const g = new Game(N, PICTURE_SEED, { beta: 0.1, tax: 0 });
+    if (PICTURE_ROUNDS[key] > 0) g.round(PICTURE_ROUNDS[key]);
+    w = Float64Array.from(g.wealth);
+    shown.set(key, w);
+  }
+  return w;
+}
+
+/** A guess as a picture: the 16 squares, richest first, each as big as its money (one scale for all three). */
+function picture(key: ChoiceKey): SVGSVGElement {
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 100 56');
+  svg.setAttribute('viewBox', '0 0 100 34');
   svg.setAttribute('aria-hidden', 'true');
-  // sides, as shares of the frame's height: the areas tell the story (big is about 4 times small)
-  const [sa, sb] = key === 'left' ? [48, 24] : key === 'right' ? [24, 48] : [36, 36];
-  const gap = 10;
-  const x0 = (100 - sa - gap - sb) / 2;
-  for (const [i, side, x] of [
-    [a, sa, x0],
-    [b, sb, x0 + sa + gap],
-  ] as const) {
+  const w = wealthAt(key);
+  const order = Array.from(w.keys()).sort((a, b) => w[b] - w[a]);
+  // an equal square ($100) is 5.4 wide: sixteen of them fill the row
+  const unit = 5.4 / Math.sqrt(1 / N);
+  let x = (100 - order.reduce((sum, i) => sum + Math.max(0.7, unit * Math.sqrt(w[i])) + 0.8, -0.8)) / 2;
+  for (const i of order) {
+    const side = Math.max(0.7, unit * Math.sqrt(w[i]));
     const r = document.createElementNS(NS, 'rect');
-    r.setAttribute('x', String(x));
-    r.setAttribute('y', String(52 - side));
-    r.setAttribute('width', String(side));
-    r.setAttribute('height', String(side));
+    r.setAttribute('x', x.toFixed(2));
+    r.setAttribute('y', (32 - side).toFixed(2));
+    r.setAttribute('width', side.toFixed(2));
+    r.setAttribute('height', side.toFixed(2));
     r.setAttribute('fill', FILLS[colourOf(i)]);
     r.setAttribute('stroke', STROKES[colourOf(i)]);
-    r.setAttribute('stroke-width', '1.5');
+    r.setAttribute('stroke-width', '0.6');
     svg.append(r);
+    x += side + 0.8;
   }
+  const floor = document.createElementNS(NS, 'path');
+  floor.setAttribute('d', 'M2 32.4H98');
+  floor.setAttribute('stroke', '#b9b09c');
+  floor.setAttribute('stroke-width', '0.5');
+  svg.append(floor);
   return svg;
+}
+
+/** The richest's money in a picture, as the guess says it (tests: the pictures match their labels). */
+export function pictureRichest(key: ChoiceKey): string {
+  return money(Math.max(...wealthAt(key)) * 100 * N);
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
   return e;
-}
-
-function button(cls: string, click: () => void): HTMLButtonElement {
-  const b = el('button', cls);
-  b.type = 'button';
-  b.addEventListener('click', click);
-  return b;
 }

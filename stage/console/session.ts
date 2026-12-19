@@ -92,6 +92,9 @@ export interface ViewState {
   readonly band: readonly [number, number] | null;
   /** The charts handed to the panel so far (Learn reveals their squares). */
   readonly charted?: readonly string[];
+  /** Squares showing their money, and the dollars all the money is (Learn). */
+  readonly tags?: 'all' | readonly number[] | null;
+  readonly dollars?: number | null;
 }
 
 /** Script-only steps: a console line containing one of these runs as a script. */
@@ -180,6 +183,10 @@ export class Session {
   divide = false;
   /** What glows (`glow`): 'stake:poorer', 'body:3', 'slider:stake', 'tab:play' … */
   glows = new Set<string>();
+  /** Squares that show their money in dollars (`tag`): all of them, these, or none (Learn, 2026-12-19). */
+  tags: 'all' | readonly number[] | null = null;
+  /** All the money there is, in dollars, as Learn shows it (`dollars`); null: $100 a person. Display only. */
+  dollars: number | null = null;
   /** A guide over the yard (`guide`). */
   guide: Guide | null = null;
   /** How many bodies reach the line guide, as last drawn. */
@@ -1043,6 +1050,16 @@ export class Session {
     if (this.faceAsks.length > 200) this.faceAsks.splice(0, this.faceAsks.length - 200);
   }
 
+  /** All the money there is, in dollars, as Learn shows it: `dollars`, or $100 a person. */
+  get dollarTotal(): number {
+    return this.dollars ?? 100 * this.game.n;
+  }
+
+  /** Square i's money in dollars (display only: the engine keeps shares). */
+  dollarsOf(i: number): number {
+    return this.game.wealth[i] * this.dollarTotal;
+  }
+
   /** The view's state beside a share link: how things show, the teaching overlays, the speed. */
   viewState(): ViewState {
     const t = this.transit;
@@ -1065,6 +1082,8 @@ export class Session {
       named: this.partners !== null && this.pairs ? Array.from(this.pairs.slice(0, 2 * this.partners)) : null,
       band: this.band ? [this.band[0], this.band[1]] : null,
       charted: [...this.charted],
+      tags: this.tags === 'all' || this.tags === null ? this.tags : [...this.tags],
+      dollars: this.dollars,
     };
   }
 
@@ -1089,6 +1108,8 @@ export class Session {
     this.goal = null;
     this.band = v.band ? [v.band[0], v.band[1]] : null;
     this.charted = new Set(v.charted ?? []);
+    this.tags = v.tags === undefined || v.tags === 'all' || v.tags === null ? (v.tags ?? null) : [...v.tags];
+    this.dollars = v.dollars ?? null;
     if (v.named) this.name(v.named);
     else {
       this.standing = v.standing && this.meets && this.game.meets;
@@ -1160,10 +1181,11 @@ export class Session {
    * log holds, so a link replays it), the stake the program's (β × the poorer one's), paid as a gift in the run's
    * log. Shown as a toss, coin and all.
    */
-  duel(i: number, j: number): void {
+  duel(i: number, j: number, won?: number): void {
     const w = this.game.wealth;
-    // the coin counts duels (each marked in the log), not every gift: a split of their money is a gift too
-    const [winner, loser] = coinOf(this.game.seed, this.duels) < 0.5 ? [i, j] : [j, i];
+    // the coin counts duels (each marked in the log), not every gift: a split of their money is a gift too; a
+    // winner named (Learn's worked example: you lose, then win) takes the coin's place
+    const [winner, loser] = won === i ? [i, j] : won === j ? [j, i] : coinOf(this.game.seed, this.duels) < 0.5 ? [i, j] : [j, i];
     this.game.input({ kind: 'note', text: 'duel' });
     const stake = this.game.rules.beta * Math.min(w[i], w[j]);
     this.tossing = this.duelling = true;

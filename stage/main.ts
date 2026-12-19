@@ -26,8 +26,9 @@ import { BUTTONS, Opening, castOf, drawHeader, headerAt, headerHeight, measureTy
 import { Panel, sharedLine } from './view/panel.ts';
 import { StageView } from './view/render.ts';
 import { RulesDrawer } from './view/rules.ts';
+import { tip } from './view/tip.ts';
 import { HANDLE_GRIP } from './view/render.ts';
-import { StoryRunner, type StoryHost } from './story/runner.ts';
+import { StoryRunner, money, type Device, type StoryHost } from './story/runner.ts';
 import { Strip } from './story/strip.ts';
 import { YardsWidget } from './story/yards.ts';
 import { SEED } from './story/beats.ts';
@@ -76,6 +77,13 @@ const badges = $<HTMLElement>('badges');
 const menu = BUTTONS.map((b) => document.querySelector<HTMLElement>(`#menu [data-go="${b.id}"]`)!);
 // their words (stage/words.en.ts): what a screen reader and a keyboard meet
 menu.forEach((el, k) => (el.textContent = BUTTONS[k].label));
+// what each does, on mouse-over or keyboard focus: Learn, Play, Build and the name
+const tips: Readonly<Record<string, string | undefined>> = WORDS.tips;
+menu.forEach((el, k) => {
+  const words = tips[BUTTONS[k].id];
+  if (words) tip(el, words);
+});
+tip(byline, WORDS.tips.byline);
 
 const params = new URLSearchParams(location.hash.replace(/^#/, ''));
 const search = new URLSearchParams(location.search);
@@ -354,7 +362,9 @@ function startOrSkip(): void {
 // ——— the Story: a runner on the session, its strip over the yard ———
 
 let mode: 'play' | 'story' = 'play';
+/** Learn's runner while Learn is open; `learn` keeps it when left, so Learn resumes where it was (owner, 2026-12-19). */
 let runner: StoryRunner | null = null;
+let learn: StoryRunner | null = null;
 /** Story was asked for while the logo still held or unfolded: it starts when the stage does. */
 let storyNext = false;
 const host: StoryHost = {
@@ -367,6 +377,11 @@ const host: StoryHost = {
     session = s;
   },
   ended: () => leaveStory(),
+  // Keep playing: Play with the yard as it is; Make your own yard: the rules' blocks
+  leave: (to) => {
+    leaveStory();
+    if (to === 'rules') rulesTab.click();
+  },
 };
 const strip = new Strip(storyRoot, () => runner);
 function enterStory(): void {
@@ -384,18 +399,21 @@ function enterStory(): void {
   app.classList.add('story');
   storyRoot.hidden = false;
   drawer.close();
-  runner = new StoryRunner(host, { yards: yardsWidget });
+  learn ??= new StoryRunner(host, { yards: yardsWidget });
+  runner = learn;
   strip.reset();
   // the panel lends the story its place: its way about where the run controls are, its own controls last
   panelView.story(strip.lead, strip.controls);
   runner.start();
-  // a keyboard goes on from Next (Space or Enter), once the panel holding it is shown
+  // a keyboard starts on Pause (Space pauses anywhere), once the panel holding it is shown
   requestAnimationFrame(() => requestAnimationFrame(() => strip.focus()));
 }
 function leaveStory(): void {
   if (mode !== 'story') return;
   runner?.leave();
   runner = null;
+  canvas.classList.remove('dim');
+  strip.bubble.hidden = true;
   mode = 'play';
   app.classList.remove('story');
   storyRoot.hidden = true;
@@ -556,6 +574,7 @@ window.addEventListener('keydown', (e) => {
   // Native disclosure activation and reading/scrolling keep their keys, without starting or advancing the game.
   if (e.target instanceof Element && e.target.closest('#game-info')) return;
   const action = keyAction(e.key, keyTarget(e.target), openingState(), mode === 'story', document.documentElement.dir === 'rtl');
+  if (mode === 'story' && !e.repeat) runner?.input('key');
   // a focused button or link presses itself (its own click does the rest)
   if (action === 'native' || action === 'none') return;
   e.preventDefault();
@@ -564,8 +583,12 @@ window.addEventListener('keydown', (e) => {
   else if (action === 'toggle-console') setConsole(panel.hidden);
   else if (action === 'focus-console') setConsole(true);
   else if (action === 'play-pause') { engage('keyboard_play'); runLine(session.playing ? 'pause' : 'play'); }
-  else if (action === 'story-next') runner?.next();
+  else if (action === 'story-pause') runner?.pause();
   else if (action === 'story-back') runner?.back();
+  else if (action === 'story-pick') {
+    const k = Number(e.key) - 1;
+    if (!strip.pick(k) && !(runner?.beat?.wait?.kind === 'pick' && yardsWidget.press(k))) runner?.poke('key');
+  } else if (action === 'story-poke') runner?.poke('key');
   else {
     // slow motion, to watch (or teach) the beats one by one
     const next = action === 'slower' ? session.speed / 2 : session.speed * 2;
@@ -599,8 +622,13 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   const i = session.stage.pick(x, y);
   session.selected = i;
-  // in Learn, a tap anywhere on the yard goes on, a swipe up or down goes on or back (decided as the finger lifts)
-  if (mode === 'story') swipe = { x: e.clientX, y: e.clientY, id: e.pointerId };
+  // in Learn, a tap moves nothing on: noted as the visitor's device, and as a poke (taps that do nothing, again and
+  // again: a square says the film plays by itself)
+  if (mode === 'story' && runner) {
+    const device: Device = e.pointerType === 'mouse' ? 'mouse' : 'touch';
+    runner.input(device);
+    runner.poke(device);
+  }
   if (i < 0) return;
   // a square is glad you came; tapped again soon, it giggles
   const again = i === tapped && e.timeStamp - tappedAt < 1500;
@@ -630,47 +658,14 @@ canvas.addEventListener('pointermove', (e) => {
 });
 const drop = () => {
   sliding = false;
-  swipe = null;
   if (!holding) return;
   holding = false;
   session.stage.release();
 };
-/** Where a finger came down on the yard in Learn: lifted, a tap or a swipe. */
-let swipe: { x: number; y: number; id: number } | null = null;
-/** A swipe: this far (px), mostly up or down. */
-const SWIPE = 40;
-canvas.addEventListener('pointerup', (e) => {
-  const s = swipe;
-  if (s && s.id === e.pointerId && mode === 'story') {
-    const dx = e.clientX - s.x;
-    const dy = e.clientY - s.y;
-    // a swipe is a scroll: it never cuts what is playing; a tap is a press of Next
-    if (Math.abs(dy) > SWIPE && Math.abs(dy) > 1.5 * Math.abs(dx)) runner?.later(dy < 0 ? 1 : -1);
-    else if (Math.hypot(dx, dy) < SWIPE / 2) runner?.next();
-  }
-  drop();
-});
+// Learn is a film: a tap, a swipe or a scroll never moves it on (owner, 2026-12-19: an accidental click must not
+// skip a part)
+canvas.addEventListener('pointerup', drop);
 canvas.addEventListener('pointercancel', drop);
-// in Learn, scrolling goes on (down) or back (up): a step per flick, however many wheel events it makes, and only
-// once what is playing has finished (never cut); not over what scrolls itself (the panel, the blocks, the console)
-let wheel = 0;
-let wheelUntil = 0;
-window.addEventListener(
-  'wheel',
-  (e) => {
-    if (mode !== 'story' || !runner) return;
-    if (document.querySelector('dialog.share-dialog[open]')) return;
-    if (e.target instanceof Element && e.target.closest('#side, #rules, .program, .blocklyWidgetDiv')) return;
-    const now = performance.now();
-    if (now < wheelUntil) return;
-    wheel += e.deltaMode === 1 ? 16 * e.deltaY : e.deltaY;
-    if (Math.abs(wheel) < 60) return;
-    runner.later(wheel > 0 ? 1 : -1);
-    wheel = 0;
-    wheelUntil = now + 700;
-  },
-  { passive: true },
-);
 canvas.addEventListener('pointerleave', () => (view.pointer = null));
 
 /** The last chart flown to its square (the session's handoff count). */
@@ -821,8 +816,10 @@ function frame(now: number): void {
   // stopped short of it (the program ended, or waits): the yard as its link has it
   if (replaying && session === replaying.from && session.script && !session.playing && session.game.run.status === 'paused') session.playing = true;
   if (replaying && (session !== replaying.from || !session.script || !session.playing)) finishReplay();
-  runner?.frame(dt);
-  session.frame(dt);
+  // Learn's speed scales the film (its lines, the animations, the reading time); paused, the yard holds still
+  const film = runner ? (runner.paused ? 0 : dt * runner.speed) : dt;
+  runner?.frame(film, dt);
+  session.frame(film);
   if (!document.hidden) {
     if (supportAt !== null) supportSeconds += Math.max(0, now - supportAt) / 1000;
     supportAt = now;
@@ -830,6 +827,7 @@ function frame(now: number): void {
   lockupFace.update(statsOf(session.game.wealth).gini, dt, pointerAt);
   view.render(session, dt, now);
   placeStory(now);
+  placeTags();
   // the panel's top lines up with the yard's
   const yardTop = `${Math.round(view.yardTop - 3)}px`; // the wall's outer edge (a 3 px line)
   if (app.style.getPropertyValue('--yard-top') !== yardTop) app.style.setProperty('--yard-top', yardTop);
@@ -889,6 +887,82 @@ function keepBand(top: number, scale: number): void {
   }
 }
 
+/** The square speaking, and for which bubble: it looks glad once as it starts. */
+let speaker = -1;
+let spoken = '';
+/**
+ * A square's speech bubble (Learn, when the visitor seems stuck): over the square nearest what to do (the pictures,
+ * the pause button); with the yard veiled (the three yards), under the words.
+ */
+function placeBubble(): void {
+  const b = strip.bubble;
+  const target = strip.target;
+  if (b.hidden || !target) {
+    speaker = -1;
+    spoken = '';
+    return;
+  }
+  const st = session.stage;
+  const aim = [target.left + target.width / 2, target.top + target.height / 2];
+  const box = b.getBoundingClientRect();
+  const words = strip.say.getBoundingClientRect();
+  // over a square whose bubble covers neither what to do nor the words: the nearest such
+  const clear = (x: number, y: number) =>
+    [target, words].every((r) => y - box.height - 12 > r.bottom || y < r.top || x + box.width / 2 < r.left || x - box.width / 2 > r.right);
+  let best = -1;
+  let far = Infinity;
+  if (session.veil < 0.5) {
+    for (let i = 0; i < session.game.n; i++) {
+      const [x, y] = view.toClient(st.x[i] + st.w[i] / 2, st.y[i] + st.h[i]);
+      const d = Math.hypot(x - aim[0], y - aim[1]);
+      if (d < far && clear(x, y)) {
+        far = d;
+        best = i;
+      }
+    }
+  }
+  let x: number;
+  let y: number;
+  if (best >= 0) {
+    [x, y] = view.toClient(st.x[best] + st.w[best] / 2, st.y[best] + st.h[best]);
+    y -= box.height + 12;
+    if (b.textContent !== spoken || best !== speaker) session.ask([best], 'glad', 2);
+    b.classList.remove('under');
+  } else {
+    x = target.left + target.width / 2;
+    y = target.bottom + 12;
+    b.classList.add('under');
+  }
+  speaker = best;
+  spoken = b.textContent ?? '';
+  const left = Math.min(innerWidth - box.width - 8, Math.max(8, x - box.width / 2));
+  b.style.left = `${left}px`;
+  b.style.top = `${Math.max(8, y)}px`;
+  b.style.setProperty('--tail', `${Math.round(x - left)}px`);
+}
+
+/** The squares' money in dollars (`tag`), over each square: Learn's labels. */
+const tagLayer = document.createElement('div');
+tagLayer.className = 'tags';
+tagLayer.setAttribute('aria-hidden', 'true');
+document.body.append(tagLayer);
+function placeTags(): void {
+  const tags = session.tags;
+  const who = tags === null || session.veil > 0.5 ? [] : tags === 'all' ? Array.from({ length: session.game.n }, (_, i) => i) : tags;
+  while (tagLayer.childElementCount < who.length) tagLayer.append(document.createElement('span'));
+  while (tagLayer.childElementCount > who.length) tagLayer.lastElementChild!.remove();
+  const st = session.stage;
+  who.forEach((i, k) => {
+    const span = tagLayer.children[k] as HTMLElement;
+    const text = money(session.dollarsOf(i));
+    if (span.textContent !== text) span.textContent = text;
+    const [x, y] = view.toClient(st.x[i] + st.w[i] / 2, st.y[i] + st.h[i]);
+    // inside the square's top, if it is tall enough; else over it
+    const inside = st.h[i] * view.floor.scale > 44;
+    span.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, ${inside ? '4px' : '-100%'})`;
+  });
+}
+
 /**
  * The Story's screen: the words (and the guess) over the yard's top; the rest is in the panel, as in Play (it
  * shows what the story has revealed so far). The room keeps its squares under the words (the session's band).
@@ -913,6 +987,9 @@ function placeStory(now: number): void {
     top = words.height > 0 && !quarter ? words.bottom - (c.top + f.top) + 6 : 0;
     keepBand(top, f.scale);
     shared.hidden = true;
+    placeBubble();
+    // the guess waits: the yard dims, so the pictures stand out
+    canvas.classList.toggle('dim', runner.waited >= 0 && runner.beat?.wait?.kind === 'choose' && !runner.paused);
   } else {
     // a shared yard's line across the yard's top: the walls open up by its height, so neither the room nor a chart
     // stands under it (review 2026-10-29: a band keeps only the room clear)

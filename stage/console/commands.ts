@@ -445,10 +445,28 @@ export const COMMANDS: Readonly<Record<string, Command>> = {
       return `stakes ${s.stakes ? 'on' : 'off'}`;
     },
   },
+  tag: {
+    usage: 'tag all | tag <i …> | tag off',
+    help: "squares show their money in dollars (Learn): all of them, these, or none",
+    run(s, args) {
+      if (!args.length || args[0] === 'off') s.tags = null;
+      else if (args[0] === 'all') s.tags = 'all';
+      else s.tags = args.map((a) => count(a, 'square', 0, s.game.n - 1));
+      return s.tags === null ? 'no tags' : `tags ${s.tags === 'all' ? 'all' : s.tags.join(' ')}`;
+    },
+  },
+  dollars: {
+    usage: 'dollars <total> | dollars off',
+    help: 'all the money, in dollars, as Learn shows it (display only); off: $100 a person',
+    run(s, [arg]) {
+      s.dollars = arg === 'off' || arg === undefined ? null : real(arg, 'total', 1, 1e9);
+      return `$${s.dollarTotal} in all`;
+    },
+  },
   glow: {
-    usage: 'glow <stake poorer|body i|edge bottom|edge left|slider name|tab name|you> | glow <kind> off | glow off',
-    help: "something to look at glows: a stake, a square, every square's bottom edge, a slider, a tab",
-    run(s, [kind, name]) {
+    usage: 'glow <stake poorer|body i|body under share|edge bottom|edge left|slider name|tab name|you> | glow <kind> off | glow off',
+    help: "something to look at glows: a stake, a square (or every square under a share of the money), every square's bottom edge, a slider, a tab",
+    run(s, [kind, name, ...rest]) {
       if (kind === 'off' || kind === undefined) {
         s.glows.clear();
         return 'no glow';
@@ -458,6 +476,18 @@ export const COMMANDS: Readonly<Record<string, Command>> = {
       if (name === 'off') {
         for (const g of [...s.glows]) if (g.startsWith(`${kind}:`)) s.glows.delete(g);
         return `no ${kind} glows`;
+      }
+      if (kind === 'body' && name === 'under') {
+        // every square with less than this share of all the money (Learn: those with less than $10)
+        const under = real(rest[0], 'share', 0, 1);
+        let k = 0;
+        s.game.wealth.forEach((w, i) => {
+          if (w < under) {
+            s.glows.add(`body:${i}`);
+            k++;
+          }
+        });
+        return `${k} glow`;
       }
       if (kind === 'body') count(name, 'body', 0, s.game.n - 1);
       if (kind === 'stake' && name !== 'poorer') throw new RangeError('glow stake poorer');
@@ -630,12 +660,19 @@ export const COMMANDS: Readonly<Record<string, Command>> = {
     },
   },
   duel: {
-    usage: 'duel <i> <j> [k]',
-    help: "k fair trades between i and j alone (default 1): a coin from the dice, the program's stake (β × the poorer one's), each a gift in the log; one is shown as a toss",
-    run(s, [a, b, c]) {
+    usage: 'duel <i> <j> [k] | duel <i> <j> win <w>',
+    help: "k fair trades between i and j alone (default 1): a coin from the dice, the program's stake (β × the poorer one's), each a gift in the log; one is shown as a toss. With win: one trade that w wins (a worked example, not luck)",
+    run(s, [a, b, c, d]) {
       const i = count(a, 'square', 0, s.game.n - 1);
       const j = count(b, 'square', 0, s.game.n - 1);
       if (i === j) throw new RangeError('duel: two squares');
+      if (c === 'win') {
+        const w = count(d, 'winner', 0, s.game.n - 1);
+        if (w !== i && w !== j) throw new RangeError('duel: the winner is one of the two');
+        s.duel(i, j, w);
+        s.recompile();
+        return `square ${w} wins`;
+      }
       const k = c === undefined ? 1 : count(c, 'duels', 0, 100_000);
       if (k === 1) s.duel(i, j);
       else {
@@ -779,4 +816,4 @@ const RECIPE_HELP = [
 ].join('\n');
 
 /** Every word the console understands, for tab completion. */
-export const VOCABULARY: readonly string[] = [...Object.keys(COMMANDS), ...Object.keys(PRESETS), ...RECIPE_WORDS, ...LOOKS, ...Object.keys(SCRIPTS), 'wait', 'until', 'done', 'chart', 'yard', 'push', 'lift', 'trade', 'tax', 'sync', 'toss', 'piece', 'pairing', 'rounds', 'random', 'beta', 'tax', 'yield', 'mass', 'equal', 'on', 'off', 'round', 'gini', 'fill', 'split', 'line', 'lorenz', 'even', 'gap', 'camera', 'cheer', 'hop', 'rest', 'all', 'richest', 'poorest', 'you', ...Object.keys(FEELINGS)];
+export const VOCABULARY: readonly string[] = [...Object.keys(COMMANDS), ...Object.keys(PRESETS), ...RECIPE_WORDS, ...LOOKS, ...Object.keys(SCRIPTS), 'wait', 'until', 'done', 'chart', 'yard', 'push', 'lift', 'trade', 'tax', 'sync', 'toss', 'piece', 'pairing', 'rounds', 'random', 'beta', 'tax', 'yield', 'mass', 'equal', 'on', 'off', 'round', 'gini', 'fill', 'split', 'line', 'lorenz', 'even', 'gap', 'camera', 'cheer', 'hop', 'rest', 'all', 'richest', 'poorest', 'you', 'under', 'win', ...Object.keys(FEELINGS)];

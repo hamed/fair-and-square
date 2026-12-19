@@ -218,6 +218,14 @@ export class YardsWidget implements Widget {
     this.phase = '';
   }
 
+  /** Yard k chosen by its number (keys 1, 2, 3): as a click on it, while the visitor picks. Whether it was. */
+  press(k: number): boolean {
+    if (this.phase !== 'pick' || this.chosen >= 0 || !this.yards[k]) return false;
+    this.lookAt(k);
+    this.pick(k);
+    return true;
+  }
+
   private pick(k: number): void {
     if (this.phase !== 'pick' || this.chosen >= 0) return;
     this.chosen = k;

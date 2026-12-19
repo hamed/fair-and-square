@@ -4,7 +4,8 @@ import { campaignId, campaignLink } from './analytics/campaign.ts';
 export type AnalyticsData = Record<string, string | number | boolean>;
 export type AnalyticsEvent =
   | 'entry_choice' | 'navigation' | 'learn_start' | 'learn_progress' | 'learn_choice_shown'
-  | 'learn_choice' | 'learn_action' | 'learn_complete' | 'about_click' | 'share'
+  | 'learn_choice' | 'learn_action' | 'learn_complete' | 'learn_reveal' | 'learn_chapter' | 'learn_rerun'
+  | 'about_click' | 'share'
   | 'shared_link_open' | 'play_engaged' | 'build_edited' | 'model_selected';
 export type ShareSource = 'yard' | 'square' | 'embed';
 interface Tracker { track(name: string, data: AnalyticsData): unknown }

@@ -1,121 +1,147 @@
 /**
- * The Story's words, English. Every subtitle is keyed by its beat (beats.ts says what each beat does; this file
- * says what it says), so a translation swaps this file and keeps the beats. Words in braces are filled in from
- * the running yard: {gini}, {ginimax} (the most it can be with these squares: (N − 1)/N), {neff}, {n}, {stake}, {tax},
- * {ratio} (the richer player's money over the poorer's), {top} (the richest square's share of all the money), and
- * {lose}, {back} (100 after one loss at the stake, then after one win). **Bold** marks a new word the first time it appears.
- * A line break (\n) splits the words in two: the second part comes after a pause, or once the reader has acted.
+ * Learn's words, English: every caption, button and label of Learn, keyed by beat. The source is
+ * docs/learn-v2-script.md; this file only carries it. beats.ts says what each beat does. A translation swaps this
+ * file and keeps the beats.
  *
- * Drafts, from the story script (docs/story-spec.md), changed only where the owner changed the picture (four
- * squares, two watching; the guess in pictures): the wording is the owner's to make; it comes last.
+ * Words in braces are filled in from the running yard; an amount carries its own dollar sign ({richest} is
+ * "$1,449", or "less than $1"). **Bold** marks a new word the first time it appears.
+ *
+ * A caption that counts people has forms (`FORMS`): its zero, one and all forms, by the beat's count.
  */
 export const STORY = {
-  acts: ['Two squares', 'Many squares', 'Photos', 'Tax and you'],
+  /** Learn's parts: the film, then the chapters the film's end offers. */
+  parts: ['The film', 'Why did this happen?', 'What if we change a rule?', 'How does the tax work?', 'Which yard would you live in?'],
   beats: {
-    // Act 1: two squares
-    yard: 'This is a **yard**.',
-    money: 'Here is some money.',
-    split: 'We split it equally between four **squares**.',
-    hi: 'Hi, squares!',
-    fair: 'Two of them play a very fair game.\nThe other two watch.',
-    bigger: 'The **area** is the money.',
-    uneven: 'Say one has a little more than the other.',
-    table: 'Each puts the same amount on the table.',
-    stake: 'The amount is a share of what the poorer one has.\nWe call it the **stake**.',
-    slider: 'You set that share with this slider.',
-    try: 'Try it, then leave it at the mark.',
-    coin: 'They flip a coin.',
-    takes: 'The winner takes it all.',
-    trade: 'That was one **trade**.',
-    // Act 2: many squares
-    guess: 'What happens if they keep trading?',
+    // ——— the film: the opening ———
+    yard: 'Sixteen people live in this **yard**.',
+    start: 'Each starts with $100.',
+    question: 'How far apart will they end up?',
+    meet: 'Two of them meet.',
+    bet: 'Both bet $10.',
+    coin: 'A fair coin decides who gets the $20.',
+    area: "A square's area shows its money.",
+    rule: 'Both bet 10% of what the poorer one has.',
+    round: 'Each **round**, everyone plays once with a random partner.',
+    guess: 'After 4,000 rounds, how much will the richest have?',
+    // ——— the film: the result ———
     see: "Let's see.",
-    honest: 'The coin is fair,\nand nobody cheats.',
-    gap: 'Yet the gap grows:\none now has {ratio} times as much as the other.',
-    invite: 'Now the other two jump in.',
-    pairs: 'Each **round**, they pair up at random.',
-    together: 'Every pair trades at the same time.',
-    rounds: 'Round after round.',
-    stand: 'Walking takes too long. From now on, they trade from where they stand.',
-    keep: 'They keep trading.',
-    lapse: "Let's fast-forward.",
-    most: 'Same coin, same rules. Nobody cheated.\nOne square now has {top} of all the money.',
-    why: 'Why? The poorer one stakes a share of its own money.\nLose {stake}, then win {stake}: 100 → {lose} → {back}.',
-    photo: 'Stop. A photo, to measure the gap?',
-    // Act 3: photos
-    bars: 'Everyone becomes a bar of the same height.\nThe more money, the longer the bar.',
-    stack: 'Now stack them, all touching the left wall.',
-    line: 'Slide the line.\nThe number: how many have at least that much.',
-    few: 'Most bars are short.\nA few are very long.',
-    box: 'Back into the box.',
-    still: 'All the money is still here.\nTrading only moves it around.',
-    side: "Now let each square's side show its money, not its area.",
-    edge: 'Side by side, they cover the bottom edge exactly.',
-    pack: 'Pack them into the box.',
-    neff: 'The box holds {neff} copies of this pile.\nThat is its **effective number** of squares.',
-    lineup: 'Line them up, poorest at the bottom, richest on top.',
-    tower: 'Squeeze them to one width; each keeps its height.',
-    stairs: 'Pull them out into stairs.',
-    curve: 'Through the corners: the **Lorenz curve**.',
-    even: 'If everyone had the same, the stairs would follow this straight line.',
-    triangle: 'Take the area under the straight line.',
-    between: 'Now take the area between the two lines.',
-    gini: 'The second over the first: the **Gini**, {gini}.\n0 when all are equal; with {n} squares, {ginimax} when one has it all.',
-    // Act 4: tax, the veil, and blocks
-    again: 'Spread out again, and keep trading.',
-    tax: "Let's add a **tax**.\nEach round, every square pays a share of its money into the **pot**.",
-    taxslider: 'You set that share with this slider.',
-    taxtry: 'Try it, then leave it at the mark.',
-    pay: 'Here is one round of tax, slowly. Each square pays {tax} of its money.',
-    pot: 'It all goes into one pot.',
-    share: 'Then the pot is shared out equally.',
-    back: 'Each square gets one share back.',
-    going: 'Keep going.',
-    four: 'Here are three yards, each with its own rules.',
-    veil: 'You can choose the yard.\nNot which square you will be.',
-    which: 'Which yard would you live in?',
-    lottery: 'Your yard. Now chance picks who you are.',
-    blocks: 'Everything you saw is written in a few blocks.',
-    number: 'Change a number, and the yard changes.',
-    open: 'More in Play.\nYour own rules in Build.',
+    richest: 'The richest has {richest} of the $1,600.',
+    poor: '{poor} of the 16 have less than $10.',
+    fair: 'Everyone had the same chance of winning each bet.',
+    // ——— why did this happen? ———
+    'why-start': 'You have $100. Your partner has $200.',
+    'why-bet': "You're poorer, so you both bet $10.",
+    'why-lose': 'You lose. Now you have $90.',
+    'why-ask': 'Then you win. How much do you get back?',
+    'why-nine': 'You get $9: 10% of $90.',
+    'why-99': 'One loss, one win: you have $99.',
+    'why-first': 'What if you win first?',
+    'why-first-99': 'You win $10, then lose $11: $99 again.',
+    'why-four': 'Two bets can go four ways.',
+    'why-less': 'Three times out of four, you end up with less.',
+    'why-more': 'Three times out of four, your partner ends up with more.',
+    'why-average': 'Yet both averages stay where they started.',
+    'why-share': 'The same $10 is 10% of your money, but 5% of theirs.',
+    'why-yard': 'In the yard, the total stays $1,600.',
+    'why-end': 'Most end up with very little. One holds most of the money.',
+    // ——— what if we change a rule? ———
+    'tax-what': 'What if everyone paid a **tax** each round?',
+    'tax-choose': 'Choose a tax rate.',
+    'tax-pay': 'Each pays {tax} of what they have.',
+    'tax-split': 'The money collected is split equally among all 16.',
+    'tax-result': 'After 100 rounds, the richest has {richest}.',
+    'tax-poor': '{poor} of the 16 have less than $10.',
+    // ——— how does the tax work? ———
+    'taxwork-have': 'Four people have $40, $80, $120 and $160.',
+    'taxwork-pay': 'Each pays 5% of what they have.',
+    'taxwork-paid': "That's $2, $4, $6 and $8: $20 in all.",
+    'taxwork-split': 'The $20 is split four ways: $5 each.',
+    'taxwork-after': 'Now they have $43, $81, $119 and $157.',
+    'taxwork-total': 'Together they still have $400.',
+    // ——— which yard would you live in? ———
+    'veil-yard': 'You can choose your yard.',
+    'veil-who': "You can't choose who you'll be.",
+    'veil-chance': 'Each person in the yard has the same chance of being you.',
+    'veil-which': 'Which yard would you live in?',
+    'veil-card': "You have {money}. You're number {rank} of {n}, counting from the richest.",
   },
-  /**
-   * The guess in Act 2, asked in pictures (the two players as they might end up); these words are what a screen
-   * reader says for each. No answer is wrong.
-   */
+  /** A caption's other forms, by the count its beat names: none, one, or everyone. */
+  forms: {
+    poor: { zero: 'Nobody has less than $10.', one: '1 of the 16 has less than $10.' },
+    'tax-poor': { zero: 'Nobody has less than $10.', one: '1 of the 16 has less than $10.' },
+  } as Partial<Record<string, { readonly zero?: string; readonly one?: string; readonly all?: string }>>,
+  /** The guess's three answers: each button's words, and what a screen reader says of its picture. */
   choices: {
-    left: 'The one on the left gets much richer',
-    right: 'The one on the right gets much richer',
-    same: 'They stay about the same',
+    '100': 'Around $100',
+    '400': 'Around $400',
+    '1200': 'Around $1,200',
+  },
+  pictures: {
+    '100': 'Everyone still has about $100.',
+    '400': 'The richest has about $400. The rest are spread out.',
+    '1200': 'The richest has about $1,200. Most have almost nothing.',
+  },
+  /** The ways on at the end of a part. */
+  menu: {
+    why: 'Why did this happen?',
+    rule: 'What if we change a rule?',
+    yard: 'Which yard would you live in?',
+    again: 'Run again',
+    another: 'Try another rate',
+    keep: 'Keep playing',
+    taxwork: 'How does the tax work?',
+    draw: 'Draw again',
+    choose: 'Choose another yard',
+    own: 'Make your own yard',
+  },
+  /** A link under a caption. */
+  links: {
+    longRun: 'What happens in the long run?',
+  },
+  /** What a square says when the visitor seems stuck, by their last input: a touch, a mouse, a key. */
+  bubbles: {
+    guess: { touch: 'Tap a picture.', mouse: 'Click a picture.', key: 'Press 1, 2 or 3.' },
+    yard: { touch: 'Tap a yard.', mouse: 'Click a yard.', key: 'Press 1, 2 or 3.' },
+    paused: { touch: 'Tap ▶ to go on.', mouse: 'Click ▶ to go on.', key: 'Press Space to go on.' },
+    plays: { touch: 'It plays by itself. No need to tap.', mouse: 'It plays by itself. No need to click.', key: 'It plays by itself. Space pauses.' },
+  },
+  /** The two-bets table (why-four to why-average). */
+  table: {
+    first: 'First bet',
+    second: 'Second bet',
+    you: 'You',
+    partner: 'Your partner',
+    lose: 'Lose',
+    win: 'Win',
+    average: 'Average',
+    chance: 'Each row has a 1 in 4 chance.',
   },
   ui: {
     story: 'Learn',
-    next: 'Next',
-    back: 'Back',
-    skip: 'Skip act',
-    /** The photo's two ways on (Act 2's end): take the photos (Act 3), or go on to the tax (Act 4). Drafts. */
-    photos: 'Take the photos',
-    skipPhotos: 'Skip to tax',
-    /** The reader's step done for them (owner, 2026-10-21: "Show me" was confusing). */
-    showMe: 'Do it for me',
     play: 'Play',
+    pause: 'Pause',
+    back: 'Back',
+    speed: 'Speed',
+    slow: 'Slow',
+    normal: 'Normal',
+    fast: 'Fast',
+    /** The player's progress line, for screen readers. */
+    where: 'Where you are in Learn',
+    you: 'You',
+    yourGuess: 'Your guess',
+    thisGame: 'This game',
+    before: 'Before',
+    after: 'After',
+    /** Any amount under a dollar. */
+    lessThan1: 'less than $1',
     be: 'Be a square',
-    /** For screen readers: where you are. */
-    where: 'Beat {k} of {n}',
-    acts: 'Acts',
-    /** The keyboard's twin of the line you drag. */
-    lineControl: 'The line',
-    /** The wealth slider: its name, and what it reads (the left one's share · the right one's). */
-    wealthControl: 'Their money',
-    stake: 'Stake',
-    tax: 'Tax',
     /** One of the three yards, by its place (1, 2, 3), as the panel names it when it is looked at. */
     yardName: 'Yard {k}',
     /** A yard's button, to a screen reader: what a reader sees in it (its rules stay hidden, as they are to the eye). */
     yardSays: 'Yard {k}: its squares hold {shares} of the money, richest first',
     round: 'Round',
     trades: 'Trades',
-    /** The program as a few blocks (the Story's last act). */
+    /** The program as a few blocks. */
     blocks: {
       program: 'The rules of this yard',
       start: 'when started',
@@ -133,3 +159,5 @@ export const STORY = {
 
 export type BeatKey = keyof typeof STORY.beats;
 export type ChoiceKey = keyof typeof STORY.choices;
+export type MenuKey = keyof typeof STORY.menu;
+export type BubbleKey = keyof typeof STORY.bubbles;

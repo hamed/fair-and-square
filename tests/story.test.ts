@@ -1,22 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { Session, coinOf } from '../stage/console/session.ts';
+import { Session } from '../stage/console/session.ts';
 import { VOCABULARY } from '../stage/console/commands.ts';
 import { Game } from '../stage/core/game.ts';
 import { statsOf } from '../stage/core/stats.ts';
-import { ACT_STARTS, BEATS, DUELS, LEAD_FROM, SEED, SPLIT, linesOf } from '../stage/story/beats.ts';
-import { StoryRunner, fill, type StoryHost } from '../stage/story/runner.ts';
+import { BEATS, PART_STARTS, PICTURE_ROUNDS, PICTURE_SEED, SEED, beatAt, linesOf } from '../stage/story/beats.ts';
+import { SPEEDS, StoryRunner, fill, money, richestOf, type StoryHost } from '../stage/story/runner.ts';
 import { STORY } from '../stage/story/words.en.ts';
 import type { Widget, WidgetContext, Widgets } from '../stage/story/widgets.ts';
 import { YARDS, shuffle, yardSession } from '../stage/story/yards.ts';
 import { strip, unstrip } from '../stage/story/program.ts';
 import { stageProgram } from '../stage/core/game.ts';
 import { validate } from '../model/validate.ts';
-import { NEFF_ACT2, NEFF_LAPSE, NEFF_PHOTO } from '../stage/story/beats.ts';
 import { compile, stripOf, BOX } from '../stage/core/figure.ts';
 import { prints } from '../stage/acts/prints.ts';
 import { parseRecipe, PRESETS } from '../stage/core/recipe.ts';
 import { keyAction } from '../stage/view/keys.ts';
 import { emptyScene } from '../stage/acts/scene.ts';
+
 
 /** A page with one session that a story can swap. */
 function page(s = new Session({ n: 16 })) {
@@ -60,298 +60,6 @@ function fakeWidgets(): { widgets: Widgets; log: string[]; pick: () => void } {
     pick: () => yard!.emit({ kind: 'picked', index: 2 }) };
 }
 
-/** Frames until the beat is ready (or `limit` seconds). */
-function settle(r: StoryRunner, host: { s: Session }, limit = 120, dt = 1 / 30): number {
-  let t = 0;
-  while (r.playing && t < limit) {
-    host.s.frame(dt);
-    r.frame(dt);
-    t += dt;
-  }
-  return t;
-}
-
-describe('the story, as data', () => {
-  it('every beat has its words, its lines run, its words fill', () => {
-    const keys = new Set(BEATS.map((b) => b.key));
-    expect(keys.size).toBe(BEATS.length);
-    for (const b of BEATS) expect(STORY.beats[b.key]).toBeTruthy();
-    expect(Object.keys(STORY.beats).sort()).toEqual([...keys].sort());
-    expect(ACT_STARTS).toEqual([0, 14, 28, 46]);
-    expect(STORY.acts).toHaveLength(ACT_STARTS.length);
-    // every line starts with a word the console knows (the full run below checks they all run)
-    const s = new Session({ n: 16 });
-    for (const b of BEATS) {
-      for (const line of [...linesOf(b.run), ...linesOf(b.enter)]) {
-        if (/^(wait|until)\b/.test(line)) continue;
-        const head = line.split(/\s+/)[0];
-        expect(VOCABULARY, line).toContain(head);
-      }
-    }
-    // braces resolve
-    for (const b of BEATS) expect(fill(STORY.beats[b.key], s)).not.toMatch(/[{}]/);
-    expect(fill('Here it is {gini}.', s)).toBe('Here it is 0.00.');
-    expect(fill('a **yard**', s)).toBe('a <strong>yard</strong>');
-  });
-
-  it('the luck: the first seed where, the players starting unequal, one leads their duels, and Act 2 comes to its N_eff and fast-forwards to one square holding most', () => {
-    const ok = (seed: number) => {
-      const g = new Game(4, seed, { beta: 0.1, tax: 0 });
-      // Act 1 leaves them unequal: the left one (player 0) with SPLIT of the two's money
-      const d = SPLIT * (g.wealth[0] + g.wealth[1]) - g.wealth[0];
-      if (d > 0) g.give(1, 0, d);
-      else g.give(0, 1, -d);
-      let leader = -1;
-      for (let k = 0; k < DUELS; k++) {
-        const w = g.wealth;
-        const [win, lose] = coinOf(seed, k) < 0.5 ? [0, 1] : [1, 0];
-        g.give(lose, win, 0.1 * Math.min(w[0], w[1]));
-        const lead = g.wealth[0] > g.wealth[1] ? 0 : 1;
-        if (k + 1 === LEAD_FROM) leader = lead;
-        if (k + 1 > LEAD_FROM && lead !== leader) return false;
-      }
-      if (Math.max(g.wealth[0], g.wealth[1]) < 3 * Math.min(g.wealth[0], g.wealth[1])) return false;
-      const neff = () => statsOf(g.wealth).neff;
-      // Act 2: seven rounds as its beats have them, then until N_eff 3.05 (the photo counts whatever it comes to)
-      g.round(7);
-      let r = 7;
-      while (neff() > NEFF_ACT2 && r < 400) (g.round(1), r++);
-      if (!(r >= 12 && r < 400)) return false;
-      // the fast-forward: a few seconds at fifty rounds a second, to one square with three quarters of the money or more
-      while (neff() > NEFF_LAPSE && r < 400) (g.round(1), r++);
-      const total = g.wealth.reduce((a, b) => a + b, 0);
-      return r < 400 && Math.max(...g.wealth) / total >= 0.75;
-    };
-    expect(ok(SEED)).toBe(true);
-    for (let s = 1; s < SEED; s++) expect(ok(s)).toBe(false);
-  });
-});
-
-describe('the runner', () => {
-  it('plays the whole story, the reader hurrying and asking to be shown, to its end', () => {
-    const { host, h } = page();
-    const widgets = fakeWidgets();
-    const r = new StoryRunner(h, widgets.widgets);
-    r.start();
-    const seen: string[] = [];
-    for (let guard = 0; guard < 400 && host.ended === 0; guard++) {
-      seen.push(r.beat!.key);
-      // a reader in a hurry: Next while it plays finishes it
-      if (r.playing) r.next();
-      // the photos taken: every beat is seen
-      if (!r.done) { if (r.beat?.wait?.kind === 'pick') widgets.pick(); else if (r.beat?.wait?.kind === 'fork') r.fork('on'); else r.showMe(); }
-      settle(r, host);
-      // a shown drag sweeps the line for a moment
-      for (let t = 0; !r.done && t < 3; t += 1 / 30) {
-        host.s.frame(1 / 30);
-        r.frame(1 / 30);
-      }
-      r.next();
-    }
-    expect(host.ended, `${seen.join(' ')}\n${host.s.log.slice(-20).join('\n')}`).toBe(1);
-    expect(BEATS.filter((b) => !seen.includes(b.key)).map((b) => b.key)).toEqual([]);
-    expect(host.s.log.filter((l) => l.startsWith('error')), host.s.log.slice(-30).join('\n')).toEqual([]);
-    // the story's overlays came off; the yard is the reader's to play
-    expect(host.s.band).toBeNull();
-    expect(host.s.veil).toBe(0);
-    expect(widgets.log).toContain('yards mount show');
-    expect(widgets.log).toContain('yards cleanup');
-  });
-
-  it('act 1 played in real time: money, four squares, two playing, a stake set to 10%, one trade', () => {
-    const { host, h } = page();
-    const r = new StoryRunner(h);
-    r.start();
-    let t = 0;
-    const trade = BEATS.findIndex((b) => b.key === 'trade');
-    for (let guard = 0; guard < 60 && r.at < trade; guard++) {
-      t += settle(r, host);
-      if (r.beat?.wait) {
-        expect(r.ready).toBe(false);
-        if (r.beat.wait.kind === 'slide') {
-          // tried (away from the mark), then left near it: it snaps there
-          r.slide('stake', 0.3);
-          if (r.beat.wait.to !== undefined) {
-            expect(r.ready).toBe(false);
-            r.slide('stake', 0.115);
-          }
-        }
-        else r.showMe();
-      }
-      r.next();
-      // the words' second part, then on
-      if (!r.playing && r.ready) r.next();
-    }
-    expect(r.at).toBe(trade);
-    const s = host.s;
-    expect(s.game.n).toBe(4);
-    expect(s.game.rules.beta).toBe(0.1);
-    // one duel, no round: the players 0 and 1 traded 10% of a quarter; the other two watched
-    expect(s.game.run.round).toBe(0);
-    expect(s.duels).toBe(1);
-    // left unequal first (the left one, player 0, with SPLIT of the two's half), then the stake: 10% of the poorer's
-    expect(s.players()).toEqual([0, 1]);
-    const poorer = SPLIT * 0.5;
-    const won = coinOf(SEED, 0) < 0.5 ? 0 : 1;
-    const expected = won === 0 ? [poorer + 0.1 * poorer, 0.5 - poorer - 0.1 * poorer] : [poorer - 0.1 * poorer, 0.5 - poorer + 0.1 * poorer];
-    expect([s.game.wealth[0], s.game.wealth[1]]).toEqual(expected.map((x) => expect.closeTo(x, 12)));
-    expect([s.game.wealth[2], s.game.wealth[3]]).toEqual([0.25, 0.25].map((x) => expect.closeTo(x, 12)));
-    expect(s.partners).toBe(1);
-    expect(t).toBeGreaterThan(8);
-    expect(s.log.filter((l) => l.startsWith('error'))).toEqual([]);
-  });
-
-  it('owner 2026-10-22: a slider beat goes on by itself once its slider rests, never while it is dragged', () => {
-    const { host, h } = page();
-    const r = new StoryRunner(h);
-    r.start(BEATS.findIndex((b) => b.key === 'slider'));
-    settle(r, host);
-    // dragged: a new value every frame, for a second
-    for (let k = 0; k < 30; k++) {
-      r.slide('stake', 0.2 + k * 0.005);
-      host.s.frame(1 / 30);
-      r.frame(1 / 30);
-    }
-    expect(r.beat!.key).toBe('slider');
-    for (let t = 0; t < 1; t += 1 / 30) r.frame(1 / 30);
-    expect(r.beat!.key).toBe('try');
-    // tried, then left at the mark: on again
-    r.slide('stake', 0.4);
-    r.slide('stake', 0.1);
-    for (let t = 0; t < 1; t += 1 / 30) r.frame(1 / 30);
-    expect(r.beat!.key).toBe('coin');
-  });
-
-  it('a wait shows Show me after a while; Next on it offers it at once', () => {
-    const { host, h } = page();
-    const r = new StoryRunner(h);
-    const at = BEATS.findIndex((b) => b.key === 'try');
-    r.start(at);
-    settle(r, host);
-    expect(r.beat!.key).toBe('try');
-    r.next();
-    expect(r.at).toBe(at);
-    expect(r.offer).toBe(true);
-    r.showMe();
-    expect(r.done).toBe(true);
-    r.next();
-    expect(r.beat!.key).toBe('coin');
-  });
-
-  it('Back plays the beat before again from where it started, to the bit', () => {
-    const { host, h } = page();
-    const r = new StoryRunner(h, fakeWidgets().widgets);
-    r.enterAct(1);
-    expect(r.beat!.key).toBe('guess');
-    r.choose('left');
-    r.next();
-    expect(r.beat!.key).toBe('see');
-    settle(r, host);
-    const after = Array.from(host.s.game.wealth);
-    expect(host.s.duels).toBe(7);
-    r.next();
-    settle(r, host);
-    // on to the DUELS the luck was chosen for
-    expect(host.s.duels).toBe(DUELS);
-    r.back();
-    expect(r.beat!.key).toBe('see');
-    // from its checkpoint (one duel in the log), its first duel already begun
-    expect(host.s.duels).toBe(2);
-    settle(r, host);
-    expect(host.s.duels).toBe(7);
-    expect(Array.from(host.s.game.wealth)).toEqual(after);
-  });
-
-  it('the panel shows what the story has revealed so far, and by the end all of it, as Play has it', () => {
-    const { h } = page();
-    const r = new StoryRunner(h, fakeWidgets().widgets);
-    r.start();
-    expect(r.showing).toEqual({ sliders: [], controls: [], charts: [], marks: [] });
-    r.start(BEATS.findIndex((b) => b.key === 'try'));
-    expect(r.showing).toEqual({ sliders: ['stake'], controls: [], charts: [], marks: [{ slider: 'stake', at: 0.1 }] });
-    r.enterAct(3);
-    expect(r.showing?.sliders).toEqual(['stake']);
-    expect(r.showing?.charts).toBe(true);
-    r.start(BEATS.length - 1);
-    expect(r.showing).toBeNull();
-  });
-
-  it('owner 2026-10-22: who you are is drawn — the ring hops, slower and slower, and stops on you; your card is picked', () => {
-    const s = new Session({ n: 16 });
-    s.run('lottery');
-    expect(s.teaching).toBe(true);
-    const seen = new Set<number>();
-    let t = 0;
-    for (; t < 12 && s.teaching; t += 1 / 30) {
-      s.frame(1 / 30);
-      const ring = s.highlight ? s.highlight.indexOf(1) : -1;
-      if (ring >= 0) seen.add(ring);
-    }
-    expect(seen.size).toBeGreaterThan(3);
-    // long enough for suspense (owner, 2026-10-22: it was too short)
-    expect(t).toBeGreaterThan(6.5);
-    expect(s.you).not.toBeNull();
-    expect(s.selected).toBe(s.you!.i);
-    expect(s.highlight).toBeNull();
-  });
-
-  it('owner 2026-10-22: the reader must choose the yard: Do it for me is never offered there, and choosing goes on', () => {
-    const { host, h } = page();
-    const r = new StoryRunner(h, fakeWidgets().widgets);
-    r.start(BEATS.findIndex((b) => b.key === 'which'));
-    settle(r, host);
-    for (let t = 0; t < 12; t += 1 / 30) r.frame(1 / 30);
-    expect(r.offer).toBe(false);
-    r.next();
-    expect(r.offer).toBe(false);
-    expect(r.beat!.key).toBe('which');
-    r.showMe();
-    expect(r.done).toBe(false);
-    expect(r.beat!.key).toBe('which');
-  });
-
-  it('a widget is told again what the reader chose when Back shows it again', () => {
-    const { host, h } = page();
-    const fake = fakeWidgets();
-    const r = new StoryRunner(h, fake.widgets);
-    r.enterAct(3);
-    for (let guard = 0; guard < 60 && r.beat!.key !== 'which'; guard++) {
-      if (r.playing) r.next();
-      if (!r.done) r.showMe();
-      settle(r, host);
-      r.next();
-    }
-    fake.pick();
-    expect(r.done).toBe(true);
-    // chosen: on at once (no Next), to the draw
-    r.frame(1 / 30);
-    settle(r, host);
-    expect(r.beat!.key).toBe('lottery');
-    expect(fake.log.at(-1)).toBe('yards config grow told 2');
-    settle(r, host);
-    r.next();
-    r.back();
-    expect(r.beat!.key).toBe('lottery');
-    // mounted afresh (the next beat had none), with the pick it was told
-    expect(fake.log.at(-1)).toBe('yards mount grow told 2');
-  });
-
-  it('each act entered directly builds its yard', () => {
-    for (const a of [1, 2, 3]) {
-      const { host, h } = page();
-      const r = new StoryRunner(h, fakeWidgets().widgets);
-      r.enterAct(a);
-      expect(r.at).toBe(ACT_STARTS[a]);
-      expect(host.s.game.n).toBe(4);
-      if (a === 1) expect(host.s.partners).toBe(1);
-      else {
-        expect(host.s.duels).toBe(DUELS);
-        expect(statsOf(host.s.game.wealth).neff).toBeLessThanOrEqual(a === 2 ? NEFF_ACT2 : NEFF_PHOTO);
-      }
-      expect(host.s.log.filter((l) => l.startsWith('error'))).toEqual([]);
-    }
-  });
-});
 
 describe('the stage learns to teach', () => {
   it('until round and until gini stop play exactly there, whatever the frame rate', () => {
@@ -404,15 +112,17 @@ describe('the stage learns to teach', () => {
     expect(t.viewState()).toEqual(s.viewState());
   });
 
-  it('keys: in the Story Space, Enter and → go on, ← goes back (mirrored right to left); a focused slider keeps its arrows', () => {
-    expect(keyAction(' ', 'page', 'none', true)).toBe('story-next');
-    expect(keyAction('Enter', 'page', 'none', true)).toBe('story-next');
-    expect(keyAction('ArrowRight', 'page', 'none', true)).toBe('story-next');
+  it('keys: in Learn Space pauses, ← goes back (mirrored right to left), 1 2 3 choose; nothing skips ahead; a focused slider keeps its arrows', () => {
+    expect(keyAction(' ', 'page', 'none', true)).toBe('story-pause');
+    expect(keyAction('Enter', 'page', 'none', true)).toBe('story-poke');
+    expect(keyAction('ArrowRight', 'page', 'none', true)).toBe('story-poke');
     expect(keyAction('ArrowLeft', 'page', 'none', true)).toBe('story-back');
-    expect(keyAction('ArrowLeft', 'page', 'none', true, true)).toBe('story-next');
+    expect(keyAction('ArrowLeft', 'page', 'none', true, true)).toBe('story-poke');
+    expect(keyAction('ArrowRight', 'page', 'none', true, true)).toBe('story-back');
+    expect(keyAction('2', 'page', 'none', true)).toBe('story-pick');
     expect(keyAction('ArrowRight', 'slider', 'none', true)).toBe('native');
     expect(keyAction('PageDown', 'slider', 'none', true)).toBe('native');
-    expect(keyAction('Enter', 'slider', 'none', true)).toBe('story-next');
+    expect(keyAction('Enter', 'slider', 'none', true)).toBe('story-poke');
     expect(keyAction(' ', 'control', 'none', true)).toBe('native');
     expect(keyAction(' ', 'slider', 'none', false)).toBe('play-pause');
     // in Play, Space still plays and pauses
@@ -482,85 +192,6 @@ describe('the stage learns to teach', () => {
     expect(piece.cut!.x0).toBeCloseTo(BOX + 1 - gap, 9);
     expect(piece.cut!.x1).toBeCloseTo(BOX + 1, 9);
     expect(b.scene.labels.at(-1)!.text).toBe(neffOf(short).toFixed(1));
-  });
-
-  it('owner 2026-10-22: leaving Learn, the coin flips stay there (trades as pieces in Play)', () => {
-    const { host, h } = page();
-    const r = new StoryRunner(h, fakeWidgets().widgets);
-    r.enterAct(1);
-    expect(host.s.transit.trade).toBe('toss');
-    r.leave();
-    expect(host.s.transit.trade).toBe('piece');
-  });
-
-  it('review 2026-10-21, 1: leaving Learn while the levy is held at any of its moments, Play trades on, and Start again too', () => {
-    for (const held of ['pot', 'share', 'back']) {
-      const { host, h } = page();
-      const r = new StoryRunner(h, fakeWidgets().widgets);
-      r.enterAct(3);
-      for (let guard = 0; guard < 80 && r.beat!.key !== held; guard++) {
-        if (r.playing) r.next();
-        if (!r.done) r.showMe();
-        settle(r, host);
-        r.next();
-      }
-      expect(r.beat!.key).toBe(held);
-      settle(r, host);
-      r.leave();
-      const s = host.s;
-      expect(s.transit.holdAt).toBeNull();
-      const round = s.game.run.round;
-      s.run('play');
-      for (let t = 0; t < 20; t += 1 / 30) s.frame(1 / 30);
-      expect(s.game.run.round, held).toBeGreaterThan(round + 2);
-      // Start again: from round 0, and on past the first levy
-      s.run('reset; play');
-      for (let t = 0; t < 20; t += 1 / 30) s.frame(1 / 30);
-      expect(s.game.run.round, `${held}, again`).toBeGreaterThan(2);
-    }
-  });
-
-  it('the first tax round goes a step at a time: Next waits for each step; Back goes to its first', () => {
-    const { host, h } = page();
-    const r = new StoryRunner(h, fakeWidgets().widgets);
-    r.enterAct(3);
-    for (let guard = 0; guard < 60 && r.beat!.key !== 'pay'; guard++) {
-      if (r.playing) r.next();
-      if (!r.done) r.showMe();
-      settle(r, host);
-      r.next();
-    }
-    expect(host.s.game.rules.tax).toBe(0.05);
-    // everyone's tax shows, cut and lifted, before it is paid
-    expect(host.s.taxes).not.toBeNull();
-    settle(r, host);
-    r.next();
-    expect(r.beat!.key).toBe('pot');
-    // Next while the step plays: nothing
-    for (let k = 0; k < 3 && r.playing; k++) {
-      r.next();
-      expect(r.beat!.key).toBe('pot');
-      host.s.frame(1 / 30);
-      r.frame(1 / 30);
-    }
-    settle(r, host);
-    // held, half way through the levy (everything in the pot), its slices already off when it began
-    expect(host.s.transit.busy).toBe(true);
-    expect(host.s.transit.holdAt).toBe('pot');
-    const clock = host.s.transit.clock;
-    host.s.frame(1);
-    expect(host.s.transit.clock).toBe(clock);
-    expect(host.s.taxes).toBeNull();
-    // the pot, everything in it, is a square (owner, 2026-10-22)
-    const scene = emptyScene();
-    host.s.transit.draw(host.s.live, scene);
-    const pot = scene.pieces.filter((p) => p.colour === -1);
-    expect(pot).toHaveLength(1);
-    expect(pot[0].box.w).toBeCloseTo(pot[0].box.h, 9);
-    r.next();
-    expect(r.beat!.key).toBe('share');
-    r.back();
-    expect(r.beat!.key).toBe('pay');
   });
 
   it('owner 2026-10-22: the players’ money shared another way (1·6), and their duels, leave them the same height, each as wide as its money; a link replays them so', () => {
@@ -681,164 +312,346 @@ describe('owner, 2026-10-21: the box, the edges', () => {
   });
 });
 
-describe('owner, 2026-10-21: a scroll never cuts', () => {
-  it('a scroll while a beat plays waits for it to finish, then goes on; Next still skips at once', () => {
-    const { host, h } = page();
-    const r = new StoryRunner(h);
-    r.start();
-    expect(r.playing).toBe(true);
-    // scrolled mid-beat: nothing is cut, the beat plays on
-    r.later(1);
-    for (let k = 0; k < 5; k++) {
-      host.s.frame(1 / 30);
-      r.frame(1 / 30);
-    }
-    expect(r.at).toBe(0);
-    expect(r.playing).toBe(true);
-    // once it has finished, on to the next (and only then)
-    for (let t = 0; t < 30 && r.at === 0; t += 1 / 30) {
-      expect(r.playing).toBe(true);
-      host.s.frame(1 / 30);
-      r.frame(1 / 30);
-    }
-    expect(r.at).toBe(1);
-    // Next while playing: the intentional skip, at once
-    expect(r.playing).toBe(true);
-    r.next();
-    expect(r.playing).toBe(false);
-    expect(r.at).toBe(1);
-  });
-});
 
-describe('owner, 2026-10-21: glitches going back and forth', () => {
-  it('through every beat and back again: no errors, and Back never teleports the squares', () => {
-    const { host, h } = page();
-    const fake = fakeWidgets();
-    const r = new StoryRunner(h, fake.widgets);
-    r.start();
-    const frames = (k: number) => {
-      for (let j = 0; j < k; j++) {
-        host.s.frame(1 / 30);
-        r.frame(1 / 30);
+/** Frames, the film's and the stage's, for `seconds` (or until `stop`). Returns the seconds played. */
+function roll(r: StoryRunner, host: { s: Session }, seconds: number, stop?: () => boolean, dt = 1 / 30): number {
+  let t = 0;
+  while (t < seconds && !stop?.()) {
+    const film = r.paused ? 0 : dt * r.speed;
+    r.frame(film, dt);
+    host.s.frame(film);
+    t += dt;
+  }
+  return t;
+}
+
+/** The engine's own game, as the film plays it: everyone equal, the demo trade between 0 and 1, then the rounds. */
+function filmGame(seed: number, rounds: number): Session {
+  const s = new Session();
+  s.runAtOnce('film', ['n 16', `seed ${seed}`, 'rule beta 0.1', 'rule tax 0', 'room', 'finish', 'meet 0 1', 'duel 0 1', 'meet off', `round ${rounds}`, 'finish']);
+  return s;
+}
+
+describe('Learn v2, as data (docs/learn-v2.md)', () => {
+  it('every beat has its words; every line is a command the console knows', () => {
+    for (const b of BEATS) {
+      expect(STORY.beats[b.key], b.key).toBeTruthy();
+      for (const text of [b.enter, b.run]) {
+        for (const line of linesOf(text)) {
+          const word = line.split(/\s+/)[0];
+          expect(VOCABULARY.includes(word), `${b.key}: ${line}`).toBe(true);
+        }
       }
-    };
-    for (let guard = 0; guard < 400 && !(r.last && r.ready); guard++) {
-      if (r.playing) r.next();
-      else if (!r.done) { if (r.beat?.wait?.kind === 'pick') fake.pick(); else if (r.beat?.wait?.kind === 'fork') r.fork('on'); else r.showMe(); }
-      else r.next();
-      frames(3);
-    }
-    expect(r.last).toBe(true);
-    const errors = () => host.s.log.filter((l) => l.startsWith('error'));
-    expect(errors()).toEqual([]);
-    for (let guard = 0; guard < 200 && r.at > 0; guard++) {
-      const before = host.s;
-      const at = r.at;
-      const x = Float64Array.from(before.stage.x);
-      const y = Float64Array.from(before.stage.y);
-      r.back();
-      expect(r.at, `back from ${at}`).toBeLessThan(at);
-      const after = host.s;
-      if (after !== before && after.stage.n === x.length) {
-        let moved = 0;
-        for (let i = 0; i < x.length; i++) moved = Math.max(moved, Math.hypot(after.stage.x[i] - x[i], after.stage.y[i] - y[i]));
-        expect(moved, `squares jumped going back from ${r.beats[at].key}`).toBeLessThan(1e-9);
-      }
-      expect(errors()).toEqual([]);
-      frames(2);
     }
   });
-});
 
-describe('review 2026-10-29: the photos as a choice, and the fast-forward', () => {
-  /** A reader who goes on through whatever a beat waits for (taking the photos at a fork), until `key`. */
-  const until = (r: StoryRunner, host: { s: Session }, fake: ReturnType<typeof fakeWidgets>, key: string) => {
-    for (let guard = 0; guard < 400 && r.beat?.key !== key; guard++) {
-      if (r.playing) r.next();
-      else if (!r.done) { if (r.beat?.wait?.kind === 'pick') fake.pick(); else if (r.beat?.wait?.kind === 'fork') r.fork('on'); else r.showMe(); }
-      else r.next();
-      for (let j = 0; j < 3; j++) {
-        host.s.frame(1 / 30);
-        r.frame(1 / 30);
-      }
-    }
-    expect(r.beat?.key).toBe(key);
-  };
-
-  it('skipped, Back returns to the choice; taken after all, Back goes beat by beat again', () => {
-    const { host, h } = page();
-    const fake = fakeWidgets();
-    const r = new StoryRunner(h, fake.widgets);
-    r.start(BEATS.findIndex((b) => b.key === 'photo'));
-    settle(r, host);
-    r.fork('skip');
-    expect(r.beat?.key).toBe('again');
-    r.back();
-    expect(r.beat?.key).toBe('photo');
-    settle(r, host);
-    r.fork('on');
-    expect(r.beat?.key).toBe('bars');
-    until(r, host, fake, 'again');
-    r.back();
-    expect(r.beat?.key).toBe('gini');
+  it('a film with chapters: the parts start where the film, Why, a rule, the tax and the yards begin', () => {
+    expect(PART_STARTS.map((k) => BEATS[k].key)).toEqual(['yard', 'why-start', 'tax-what', 'taxwork-have', 'veil-yard']);
+    expect(STORY.parts).toHaveLength(PART_STARTS.length);
   });
 
-  it('left mid-fast-forward, or jumped from it, the trading rate goes back', () => {
-    for (const away of ['leave', 'jump'] as const) {
-      const { host, h } = page();
-      const r = new StoryRunner(h);
-      r.start(BEATS.findIndex((b) => b.key === 'lapse'));
-      for (let k = 0; k < 30 && host.s.rate === null; k++) {
-        host.s.frame(1 / 30);
-        r.frame(1 / 30);
-      }
-      expect(host.s.rate).toBe(100);
-      expect(r.playing).toBe(true);
-      if (away === 'leave') r.leave();
-      else r.enterAct(0);
-      expect(host.s.rate, away).toBeNull();
+  it('owner 2026-12-19: only two places force the visitor, the guess and which yard; nothing else waits for them', () => {
+    expect(BEATS.filter((b) => b.must).map((b) => b.key)).toEqual(['guess', 'veil-which']);
+    // the tax slider is not forced: left alone, the film sets it
+    const choose = BEATS[beatAt('tax-choose')];
+    expect(choose.wait).toMatchObject({ kind: 'slide', after: 6, to: 0.02 });
+    // each part ends with its ways on
+    for (const k of PART_STARTS.slice(1).map((k) => k - 1).concat(BEATS.length - 1)) {
+      expect(BEATS[k].end, BEATS[k].key).toBe(true);
+      expect(BEATS[k].controls?.menu?.length, BEATS[k].key).toBeGreaterThan(0);
+    }
+  });
+
+  it('amounts as Learn says them: whole dollars, a thousands comma, under a dollar in words', () => {
+    expect(money(1070.95)).toBe('$1,071');
+    expect(money(9.4)).toBe('$9');
+    expect(money(0.4)).toBe('less than $1');
+    const s = new Session({ n: 16 });
+    expect(fill('The richest has {richest} of the $1,600.', s)).toBe('The richest has $100 of the $1,600.');
+    expect(fill('Sixteen people live in this **yard**.', s)).toBe('Sixteen people live in this <strong>yard</strong>.');
+  });
+
+  it('the guess’s pictures: seed 2027 at the round its richest reaches each answer', () => {
+    for (const key of ['100', '400', '1200'] as const) {
+      const g = new Game(16, PICTURE_SEED, { beta: 0.1, tax: 0 });
+      if (PICTURE_ROUNDS[key]) g.round(PICTURE_ROUNDS[key]);
+      const richest = Math.max(...g.wealth) * 1600;
+      expect(Math.abs(richest - Number(key)) / Number(key), key).toBeLessThan(0.03);
     }
   });
 });
 
-describe('owner, 2026-10-21: the pot, then its division', () => {
-  it('"It all goes into one pot" holds there; the division begins only after its words, and stops before the deal', () => {
+describe('Learn v2: the film', () => {
+  it('plays by itself to the guess, waits there however long, and a square speaks every 12 s', () => {
     const { host, h } = page();
     const r = new StoryRunner(h, fakeWidgets().widgets);
-    r.enterAct(3);
-    const frames = (seconds: number) => {
-      for (let t = 0; t < seconds; t += 1 / 30) {
-        host.s.frame(1 / 30);
-        r.frame(1 / 30);
-      }
-    };
-    for (let guard = 0; guard < 80 && r.beat?.key !== 'pot'; guard++) {
-      if (r.playing && !r.beat?.steady) r.next();
-      else if (!r.done) r.showMe();
-      else if (r.playing) frames(0.2);
-      else r.next();
-      frames(0.1);
+    r.start();
+    const t = roll(r, host, 120, () => r.beat?.key === 'guess');
+    expect(r.beat?.key).toBe('guess');
+    // the yard, the money, the demo trade, a round: under a minute
+    expect(t).toBeLessThan(60);
+    expect(host.s.game.run.round).toBe(2);
+    expect(host.s.gifts).toBe(1);
+    roll(r, host, 11);
+    expect(r.bubble).toBeNull();
+    roll(r, host, 1.5);
+    expect(r.bubble?.key).toBe('guess');
+    roll(r, host, 60);
+    expect(r.beat?.key).toBe('guess');
+  });
+
+  it('the result is the engine’s: its richest and its count under $10 are the game’s own, at round 4,000', () => {
+    const { host, h } = page();
+    const r = new StoryRunner(h, fakeWidgets().widgets);
+    r.start();
+    roll(r, host, 120, () => r.beat?.key === 'guess');
+    r.choose('1200');
+    roll(r, host, 60, () => r.beat?.key === 'richest' && r.wordsShown);
+    const engine = filmGame(SEED, 4000);
+    expect(host.s.game.run.round).toBe(4000);
+    expect(Array.from(host.s.game.wealth)).toEqual(Array.from(engine.game.wealth));
+    expect(r.plain).toBe(`The richest has ${money(richestOf(engine))} of the $1,600.`);
+    expect(r.plain).toBe('The richest has $1,071 of the $1,600.');
+    roll(r, host, 30, () => r.beat?.key === 'poor');
+    expect(r.plain).toBe('12 of the 16 have less than $10.');
+    // the film stops at its end, its ways on offered
+    roll(r, host, 60);
+    expect(r.beat?.key).toBe('fair');
+    expect(r.beat?.controls?.menu?.[0]).toBe('why');
+  });
+
+  it('Run again: everyone equal again, new coin flips and pairings, straight to the fast-forward', () => {
+    const { host, h } = page();
+    const r = new StoryRunner(h, fakeWidgets().widgets);
+    r.start();
+    roll(r, host, 120, () => r.beat?.key === 'guess');
+    r.choose('400');
+    roll(r, host, 120, () => r.beat?.key === 'fair' && !r.playing);
+    const first = Array.from(host.s.game.wealth);
+    r.follow('again');
+    expect(r.beat?.key).toBe('see');
+    expect(r.seed).not.toBe(SEED);
+    expect(host.s.game.seed).toBe(r.seed);
+    expect(host.s.game.run.round).toBe(0);
+    roll(r, host, 60, () => r.beat?.key === 'richest');
+    expect(host.s.game.run.round).toBe(4000);
+    expect(Array.from(host.s.game.wealth)).not.toEqual(first);
+    // the new game is the engine's own, with the new seed
+    expect(Array.from(host.s.game.wealth)).toEqual(Array.from(filmGame(r.seed, 4000).game.wealth));
+  });
+
+  it('owner 2026-12-19: nothing skips ahead by accident; pokes make a square say it plays by itself (twice at most)', () => {
+    const { host, h } = page();
+    const r = new StoryRunner(h, fakeWidgets().widgets);
+    r.start();
+    roll(r, host, 1);
+    const at = r.at;
+    r.poke('touch');
+    expect(r.at).toBe(at);
+    expect(r.bubble).toBeNull();
+    r.poke('touch');
+    expect(r.at).toBe(at);
+    expect(r.bubble?.key).toBe('plays');
+    expect(STORY.bubbles[r.bubble!.key][r.device]).toBe('It plays by itself. No need to tap.');
+    r.input('key');
+    expect(r.bubble).toBeNull();
+    for (let k = 0; k < 6; k++) {
+      roll(r, host, 4);
+      r.poke('key');
+      r.poke('key');
     }
-    expect(r.beat?.key).toBe('pot');
-    const shares = () => {
-      const t = host.s.transit as unknown as { time: number; runs: { kind: string; transfers: { from: number; offAt: number; onAt: number }[] }[] };
-      const levy = t.runs.find((x) => x.kind === 'levy');
-      const out = levy ? levy.transfers.filter((x) => x.from < 0) : [];
-      return { time: t.time, off: Math.min(...out.map((x) => x.offAt)), on: Math.min(...out.map((x) => x.onAt)), levy: !!levy };
+    // said twice in all, then the film lets the visitor be
+    expect(r.bubble).toBeNull();
+  });
+
+  it('Pause holds everything: the beat, its lines, the yard; paused 20 s, a square says how to go on', () => {
+    const { host, h } = page();
+    const r = new StoryRunner(h, fakeWidgets().widgets);
+    r.start();
+    roll(r, host, 120, () => r.beat?.key === 'round');
+    roll(r, host, 2);
+    r.pause();
+    const at = r.at;
+    const round = host.s.game.run.round;
+    const x = Array.from(host.s.stage.x);
+    roll(r, host, 19);
+    expect(r.at).toBe(at);
+    expect(host.s.game.run.round).toBe(round);
+    expect(Array.from(host.s.stage.x)).toEqual(x);
+    expect(r.bubble).toBeNull();
+    roll(r, host, 1.5);
+    expect(r.bubble?.key).toBe('paused');
+    r.pause();
+    roll(r, host, 60, () => r.beat?.key === 'guess');
+    expect(r.beat?.key).toBe('guess');
+  });
+
+  it('Back plays this beat again from its start; within its first second, the beat before; never out of its part', () => {
+    const { host, h } = page();
+    const r = new StoryRunner(h, fakeWidgets().widgets);
+    r.start();
+    roll(r, host, 120, () => r.beat?.key === 'coin');
+    roll(r, host, 0.5);
+    r.back();
+    expect(r.beat?.key).toBe('bet');
+    roll(r, host, 120, () => r.beat?.key === 'coin');
+    roll(r, host, 3);
+    r.back();
+    expect(r.beat?.key).toBe('coin');
+    // the coin is tossed again from where it was: the same toss
+    roll(r, host, 120, () => r.beat?.key === 'area');
+    expect(host.s.gifts).toBe(1);
+    r.enterPart(1);
+    r.back();
+    expect(r.beat?.key).toBe('why-start');
+  });
+
+  it('Speed: faster, the film reaches the guess sooner; the game is the same', () => {
+    const times = SPEEDS.map((speed) => {
+      const { host, h } = page();
+      const r = new StoryRunner(h, fakeWidgets().widgets);
+      r.setSpeed(speed);
+      r.start();
+      const t = roll(r, host, 200, () => r.beat?.key === 'guess');
+      expect(host.s.game.run.round).toBe(2);
+      return t;
+    });
+    expect(times[0]).toBeGreaterThan(times[1]);
+    expect(times[1]).toBeGreaterThan(times[2]);
+  });
+
+  it('left and opened again, Learn goes on where it was', () => {
+    const { host, h } = page();
+    const r = new StoryRunner(h, fakeWidgets().widgets);
+    r.start();
+    roll(r, host, 120, () => r.beat?.key === 'area');
+    r.leave();
+    expect(r.at).toBe(-1);
+    r.start();
+    expect(r.beat?.key).toBe('area');
+    expect(host.s.gifts).toBe(1);
+  });
+});
+
+describe('Learn v2: the chapters', () => {
+  it('Why: you lose $10, then win $9; won first, you win $10 then lose $11: $99 both ways', () => {
+    const { host, h } = page();
+    const r = new StoryRunner(h, fakeWidgets().widgets);
+    r.enterPart(1);
+    const at = (key: string) => {
+      roll(r, host, 60, () => r.beat?.key === key && !r.playing);
+      return [Math.round(100 * host.s.dollarsOf(0)) / 100, Math.round(100 * host.s.dollarsOf(1)) / 100];
     };
-    // the pot beat played, then a while longer: everything in the pot, nothing divided yet
-    frames(6);
-    const pot = shares();
-    expect(pot.levy).toBe(true);
-    expect(pot.time).toBeLessThan(pot.off);
-    // "Then the pot is shared out equally": its words first; then the division, held before the deal
-    r.next();
-    expect(r.beat?.key).toBe('share');
-    frames(0.3);
-    expect(shares().time).toBeLessThan(shares().off);
-    frames(6);
-    const share = shares();
-    expect(share.time).toBeGreaterThanOrEqual(share.off);
-    expect(share.time).toBeLessThan(share.on);
+    expect(at('why-start')).toEqual([100, 200]);
+    expect(at('why-lose')).toEqual([90, 210]);
+    expect(at('why-nine')).toEqual([99, 201]);
+    expect(at('why-first')).toEqual([100, 200]);
+    expect(at('why-first-99')).toEqual([99, 201]);
+    // the table's rows are the four ways two bets go, from $100 and $200
+    const ways = [[0, 0], [0, 1], [1, 0], [1, 1]].map(([a, b]) => {
+      let you = 100;
+      let them = 200;
+      for (const won of [a, b]) {
+        const stake = 0.1 * Math.min(you, them);
+        you += won ? stake : -stake;
+        them -= won ? stake : -stake;
+      }
+      return [Math.round(you), Math.round(them)];
+    });
+    expect(ways).toEqual([[81, 219], [99, 201], [99, 201], [121, 179]]);
+    roll(r, host, 120, () => r.beat?.key === 'why-end' && !r.playing);
+    expect(host.s.game.run.round).toBe(4000);
+    expect(Array.from(host.s.game.wealth)).toEqual(Array.from(filmGame(SEED, 4000).game.wealth));
+  });
+
+  it('a tax: the same yard, the same flips, only the rate differs; left alone, the film sets 2%', () => {
+    const result = (tax: number | null) => {
+      const { host, h } = page();
+      const r = new StoryRunner(h, fakeWidgets().widgets);
+      r.enterPart(2);
+      expect(host.s.game.run.round).toBe(4000);
+      roll(r, host, 30, () => r.beat?.key === 'tax-choose');
+      if (tax !== null) r.slide('tax', tax);
+      roll(r, host, 120, () => r.beat?.key === 'tax-poor' && !r.playing);
+      expect(host.s.game.run.round).toBe(4100);
+      return { s: host.s, r };
+    };
+    const untouched = result(null);
+    expect(untouched.s.game.rules.tax).toBe(0.02);
+    const none = result(0);
+    // no tax: the game just goes on, as the engine plays it
+    expect(Array.from(none.s.game.wealth)).toEqual(Array.from(filmGame(SEED, 4100).game.wealth));
+    expect(none.r.plain).toBe('12 of the 16 have less than $10.');
+    const one = result(0.01);
+    expect(one.r.plain).toBe('Nobody has less than $10.');
+    expect(one.r.compare).toEqual({ before: '12', after: '0' });
+    expect(richestOf(one.s)).toBeLessThan(richestOf(none.s));
+  });
+
+  it('how the tax works: $40, $80, $120, $160; 5% each; $5 back each: $43, $81, $119, $157', () => {
+    const { host, h } = page();
+    const r = new StoryRunner(h, fakeWidgets().widgets);
+    r.enterPart(3);
+    const dollars = () => Array.from({ length: 4 }, (_, i) => Math.round(100 * host.s.dollarsOf(i)) / 100);
+    expect(dollars()).toEqual([40, 80, 120, 160]);
+    roll(r, host, 120, () => !!r.beat?.end && !r.playing);
+    expect(dollars()).toEqual([43, 81, 119, 157]);
+  });
+
+  it('which yard: the visitor must choose; choosing goes on to who you are', () => {
+    const { host, h } = page();
+    const { widgets, pick } = fakeWidgets();
+    const r = new StoryRunner(h, widgets);
+    r.enterPart(4);
+    roll(r, host, 60, () => r.beat?.key === 'veil-which');
+    roll(r, host, 13);
+    expect(r.beat?.key).toBe('veil-which');
+    expect(r.bubble?.key).toBe('yard');
+    pick();
+    roll(r, host, 30, () => r.beat?.key === 'veil-card');
+    expect(r.beat?.key).toBe('veil-card');
+  });
+
+  it('leaving Learn mid-levy, Play trades on; the coin flips stay in Learn (trades as pieces in Play)', () => {
+    for (const held of ['taxwork-paid', 'taxwork-split']) {
+      const { host, h } = page();
+      const r = new StoryRunner(h, fakeWidgets().widgets);
+      r.enterPart(3);
+      roll(r, host, 60, () => r.beat?.key === held && !r.playing);
+      r.leave();
+      const s = host.s;
+      expect(s.transit.holdAt).toBeNull();
+      const round = s.game.run.round;
+      s.run('play');
+      for (let t = 0; t < 20; t += 1 / 30) s.frame(1 / 30);
+      expect(s.game.run.round, held).toBeGreaterThan(round + 2);
+    }
+    const { host, h } = page();
+    const r = new StoryRunner(h, fakeWidgets().widgets);
+    r.start();
+    roll(r, host, 5);
+    expect(host.s.transit.trade).toBe('toss');
+    r.leave();
+    expect(host.s.transit.trade).toBe('piece');
+  });
+
+  it('through every beat, back now and then: no errors, and every part reaches its end', () => {
+    const { host, h } = page();
+    const { widgets, pick } = fakeWidgets();
+    const r = new StoryRunner(h, widgets);
+    for (let p = 0; p < PART_STARTS.length; p++) {
+      r.enterPart(p);
+      let backs = 0;
+      roll(r, host, 400, () => {
+        if (r.beat?.wait?.kind === 'choose' && !r.done) r.choose('400');
+        if (r.beat?.wait?.kind === 'pick' && !r.done) pick();
+        if (backs < 3 && r.at % 3 === 0 && !r.playing) {
+          backs++;
+          r.back();
+        }
+        return !!r.beat?.end && !r.playing && r.done;
+      });
+      expect(r.beat?.end, `part ${p}: ${r.beat?.key}`).toBe(true);
+    }
   });
 });
