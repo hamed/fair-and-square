@@ -303,7 +303,8 @@ function placeCover(): void {
   const width = document.documentElement.clientWidth;
   const height = document.documentElement.clientHeight;
   const bounds = cover.coverBounds;
-  const geometry = [width, height, c.left, c.top, first.x0, first.x1, first.y0, last.y1, bounds.x0, bounds.x1, bounds.y1, document.fonts.status].join(',');
+  const base = cover.nameBase ?? bounds.y1;
+  const geometry = [width, height, c.left, c.top, first.x0, first.x1, first.y0, last.y1, bounds.x0, bounds.x1, bounds.y1, base, document.fonts.status].join(',');
   if (coverLayout === geometry) return;
   coverLayout = geometry;
   const rows = last.y1 - first.y0;
@@ -311,36 +312,44 @@ function placeCover(): void {
   const left = c.left + first.x1 + gap;
   const available = Math.max(0, width - left - 24);
   const stacked = height >= width || available < Math.max(200, rows * 0.6);
+  // beside the menu: its top on the first row's, its bottom on the logo's (the name's baseline, owner 2026-12-19), as
+  // wide as the four rows are tall; below the logo: as wide as it, and as tall as the page leaves (at most half again)
   let x = left;
   let y = c.top + first.y0;
-  let side = Math.min(rows, available);
+  let across = Math.min(rows, available);
+  let down = Math.max(0, c.top + base - y);
   if (stacked) {
     x = c.left + bounds.x0;
     y = c.top + bounds.y1 + (height < 500 ? 12 : 20);
-    side = Math.max(0, Math.min(bounds.x1 - bounds.x0, height - y - 40));
+    across = Math.max(0, bounds.x1 - bounds.x0);
+    down = Math.max(0, Math.min(1.5 * across, height - y - 40));
   }
   const style = coverCopy.style;
   style.insetInlineStart = `${x}px`;
   style.insetBlockStart = `${y}px`;
-  style.inlineSize = style.blockSize = `${side}px`;
-  const pad = Math.max(12, side * 0.06);
+  style.inlineSize = `${across}px`;
+  style.blockSize = `${down}px`;
+  const pad = Math.max(12, Math.min(across, down) * 0.06);
   style.setProperty('--cover-pad', `${pad}px`);
-  // the hook: each line on one line, the longer one just filling the box's width (justified, both do)
+  // the hook: each line on one line, the longest just filling the box's width; never more than two thirds of its
+  // height, so the rest has room
   const hook = coverCopy.querySelector<HTMLElement>('.cover-hook');
   let hookFont = Infinity;
   if (hook) {
     style.setProperty('--hook-font', '100px');
     hook.classList.add('measure');
-    const natural = Math.max(...Array.from(hook.children, (line) => line.getBoundingClientRect().width));
+    const natural = Math.max(...Array.from(hook.querySelectorAll('.line'), (line) => line.getBoundingClientRect().width));
     hook.classList.remove('measure');
+    const tall = hook.getBoundingClientRect().height;
     const inner = coverCopy.clientWidth - 2 * pad;
-    hookFont = natural > 0 ? Math.floor((1000 * 0.985 * inner) / natural) / 10 : 28;
+    const innerDown = coverCopy.clientHeight - 2 * pad;
+    hookFont = natural > 0 && tall > 0 ? Math.floor(Math.min((1000 * 0.985 * inner) / natural, (1000 * 0.67 * innerDown) / tall)) / 10 : 28;
     style.setProperty('--hook-font', `${hookFont}px`);
   }
-  // the rest: the largest lettering whose words still fit the square (halving the difference a few times), well
-  // under the hook's
+  // the rest: the largest lettering whose words still fit the box (halving the difference a few times), under the
+  // hook's
   let lo = 8;
-  let hi = Math.max(lo, Math.min(side / 12, 0.6 * hookFont));
+  let hi = Math.max(lo, 0.6 * hookFont);
   const fits = (font: number) => {
     style.setProperty('--cover-font', `${font}px`);
     return coverCopy.scrollHeight <= coverCopy.clientHeight + 0.5;

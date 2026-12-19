@@ -32,11 +32,13 @@ describe('Watch (owner, 2026-12-19: Finds became Watch, a page of the YouTube Sh
     expect(index.querySelector('[data-go="finds"]')).toBeNull();
   });
 
-  it('the cover’s hook: two lines, then what the game is', () => {
+  it('the cover’s hook: four lines, each "fair" under the last (the "un" hangs), then what the game is; no films link', () => {
     const index = read('index.html');
-    const hook = [...index.querySelectorAll('#cover-copy .cover-hook span')].map((s) => s.textContent);
-    expect(hook).toEqual(['Fair rules. Unfair world.', 'Unfair rules. Fair world?']);
-    expect([...index.querySelectorAll('#cover-copy > p:not(.cover-hook):not(.cover-films)')].map((p) => p.textContent)).toEqual([
+    const hook = [...index.querySelectorAll('#cover-copy .cover-hook .line')].map((s) => s.textContent);
+    expect(hook).toEqual(['fair rules,', 'unfair world', 'unfair rules,', 'fair world?']);
+    expect([...index.querySelectorAll('#cover-copy .cover-hook .hang')].map((s) => s.textContent)).toEqual(['fair rules,', 'fair world?']);
+    expect(index.querySelector('#cover-copy a')).toBeNull();
+    expect([...index.querySelectorAll('#cover-copy > p:not(.cover-hook)')].map((p) => p.textContent)).toEqual([
       'A game about wealth inequality, luck, merit and taxation.',
       'You make the rules.',
     ]);

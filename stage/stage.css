@@ -88,44 +88,40 @@ body {
 
 .cover-copy p {
   margin: 0;
-  text-align: justify;
+  /* large now (it fills the box): set ragged, as justified lines of a few words open wide gaps */
+  text-align: start;
+  text-wrap: pretty;
 }
 
-/* the hook: two lines in the serif, bold, each stretched to the box's width (main.ts sets --hook-font so the longer
-   one just fits; justified, both fill it) */
+/* the hook: four lines in the serif, bold, one line each (main.ts sets --hook-font so the longest just fills the
+   box's width); a line that starts with "fair" keeps an invisible "un" before it, so every "fair" lines up */
 .cover-copy .cover-hook {
-  margin-block-end: 0.45em;
-  font: 700 var(--hook-font, 28px)/1.15 var(--serif);
+  margin-block-end: 0.4em;
+  font: 700 var(--hook-font, 28px)/1.08 var(--serif);
+  text-align: start;
 }
 
-.cover-copy .cover-hook span {
+.cover-copy .cover-hook .pair {
+  display: block;
+}
+
+.cover-copy .cover-hook .pair + .pair {
+  margin-block-start: 0.4em;
+}
+
+.cover-copy .cover-hook .line {
   display: block;
   white-space: nowrap;
-  text-align: justify;
-  text-align-last: justify;
+}
+
+.cover-copy .cover-hook .hang::before {
+  content: 'un';
+  visibility: hidden;
 }
 
 /* measured at their natural width (main.ts) */
-.cover-copy .cover-hook.measure span {
+.cover-copy .cover-hook.measure .line {
   inline-size: max-content;
-}
-
-.cover-copy .cover-films {
-  font-size: 0.72em;
-  text-align: end;
-}
-
-.cover-films a {
-  display: inline-block;
-  padding: 0.3em 0 0.3em 0.8em;
-  color: var(--muted);
-  text-decoration: none;
-}
-
-.cover-films a:hover,
-.cover-films a:focus-visible {
-  color: var(--brown);
-  text-decoration: underline;
 }
 
 @keyframes cover-copy-in {
