@@ -50,7 +50,7 @@ if (typeof document !== 'undefined') {
 
 export function pageName(): string {
   if (typeof location === 'undefined') return 'main';
-  return location.pathname.endsWith('making-of.html') ? 'making_of' : location.pathname.endsWith('about.html') ? 'about' : 'main';
+  return location.pathname.endsWith('making-of.html') ? 'making_of' : location.pathname.endsWith('about.html') ? 'about' : location.pathname.endsWith('watch.html') ? 'watch' : 'main';
 }
 
 export function track(name: AnalyticsEvent, data: AnalyticsData = {}): void {
@@ -88,7 +88,7 @@ export function initAnalyticsLinks(onNavigate?: (destination: string) => boolean
     const target = targets[url.hostname];
     if (target) { el.dataset.trackTarget = target[0]; el.dataset.trackCategory = target[1]; }
     else if (url.origin === location.origin) {
-      const destination = url.pathname.endsWith('about.html') ? (url.hash === '#elsewhere' ? 'about_socials' : 'about') : url.pathname.endsWith('making-of.html') ? 'making_of' : /\/(index\.html)?$/.test(url.pathname) ? 'play' : '';
+      const destination = url.pathname.endsWith('about.html') ? (url.hash === '#elsewhere' ? 'about_socials' : 'about') : url.pathname.endsWith('making-of.html') ? 'making_of' : url.pathname.endsWith('watch.html') ? 'watch' : /\/(index\.html)?$/.test(url.pathname) ? 'play' : '';
       if (destination) el.dataset.trackNav = destination;
     }
     el.dataset.trackSource ??= el.closest('[id]')?.id ?? 'link';

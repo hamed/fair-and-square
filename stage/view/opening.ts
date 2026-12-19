@@ -54,7 +54,7 @@ export const BUTTONS = [
   { id: 'story', label: WORDS.tabs.story, live: true },
   { id: 'play', label: WORDS.tabs.play, live: true },
   { id: 'rules', label: WORDS.tabs.rules, live: true },
-  { id: 'finds', label: WORDS.tabs.finds, live: false },
+  { id: 'watch', label: WORDS.tabs.watch, live: true },
   { id: 'about', label: WORDS.tabs.about, live: true },
 ] as const;
 /** How many of them stand beside the logo. */

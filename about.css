@@ -851,3 +851,41 @@ img.tex {
 
 /* The area encoding precedes the three statistical transformations. */
 .row figcaption p.area-formula { grid-column: 2; align-self: center; justify-self: center; font: italic 1.4rem/1.5 Gelasio, Georgia, serif; text-align: center; }
+
+/* ——— Watch (owner, 2026-12-19): the Shorts in order, each in a tall frame, square-cornered, its title under it ——— */
+.watch main.wide .col {
+  max-inline-size: none;
+}
+
+.shorts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 2rem 1.25rem;
+  margin: 2rem 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: short;
+}
+
+.shorts li {
+  counter-increment: short;
+}
+
+.shorts iframe {
+  display: block;
+  inline-size: 100%;
+  aspect-ratio: 9 / 16;
+  border: 2px solid var(--ink);
+  background: #fbf8f1;
+}
+
+.shorts p {
+  margin: 0.5rem 0 0;
+  font-size: 0.95rem;
+  line-height: 1.35;
+}
+
+.shorts p::before {
+  content: counter(short) ' · ';
+  color: var(--muted);
+}

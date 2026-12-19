@@ -2,8 +2,9 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   base: './',
-  // three pages: the stage (its Rules drawer loads the block editor when first opened), the about page, and how it was made
-  build: { rollupOptions: { input: ['index.html', 'about.html', 'making-of.html'] } },
+  // four pages: the stage (its Rules drawer loads the block editor when first opened), the about page, how it was made,
+  // and the short films
+  build: { rollupOptions: { input: ['index.html', 'about.html', 'making-of.html', 'watch.html'] } },
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],

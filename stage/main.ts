@@ -99,7 +99,7 @@ function chooseEntry(destination: string): boolean {
   return true;
 }
 initAnalyticsLinks((destination) => {
-  if ((opening || waiting) && ['learn', 'play', 'build', 'about'].includes(destination) && chooseEntry(destination)) return true;
+  if ((opening || waiting) && ['learn', 'play', 'build', 'about', 'watch'].includes(destination) && chooseEntry(destination)) return true;
   const current = tab() === 'story' ? 'learn' : tab() === 'rules' ? 'build' : 'play';
   return !opening && !waiting && destination === current;
 });
@@ -303,7 +303,7 @@ function placeCover(): void {
   const width = document.documentElement.clientWidth;
   const height = document.documentElement.clientHeight;
   const bounds = cover.coverBounds;
-  const geometry = [width, height, c.left, c.top, first.x0, first.x1, first.y0, last.y1, bounds.x0, bounds.x1, bounds.y1].join(',');
+  const geometry = [width, height, c.left, c.top, first.x0, first.x1, first.y0, last.y1, bounds.x0, bounds.x1, bounds.y1, document.fonts.status].join(',');
   if (coverLayout === geometry) return;
   coverLayout = geometry;
   const rows = last.y1 - first.y0;
@@ -323,10 +323,24 @@ function placeCover(): void {
   style.insetInlineStart = `${x}px`;
   style.insetBlockStart = `${y}px`;
   style.inlineSize = style.blockSize = `${side}px`;
-  style.setProperty('--cover-pad', `${Math.max(12, side * 0.06)}px`);
-  // the largest lettering whose words still fit the square (halving the difference a few times)
+  const pad = Math.max(12, side * 0.06);
+  style.setProperty('--cover-pad', `${pad}px`);
+  // the hook: each line on one line, the longer one just filling the box's width (justified, both do)
+  const hook = coverCopy.querySelector<HTMLElement>('.cover-hook');
+  let hookFont = Infinity;
+  if (hook) {
+    style.setProperty('--hook-font', '100px');
+    hook.classList.add('measure');
+    const natural = Math.max(...Array.from(hook.children, (line) => line.getBoundingClientRect().width));
+    hook.classList.remove('measure');
+    const inner = coverCopy.clientWidth - 2 * pad;
+    hookFont = natural > 0 ? Math.floor((1000 * 0.985 * inner) / natural) / 10 : 28;
+    style.setProperty('--hook-font', `${hookFont}px`);
+  }
+  // the rest: the largest lettering whose words still fit the square (halving the difference a few times), well
+  // under the hook's
   let lo = 8;
-  let hi = Math.max(lo, side / 12);
+  let hi = Math.max(lo, Math.min(side / 12, 0.6 * hookFont));
   const fits = (font: number) => {
     style.setProperty('--cover-font', `${font}px`);
     return coverCopy.scrollHeight <= coverCopy.clientHeight + 0.5;
@@ -341,7 +355,7 @@ function placeCover(): void {
 }
 // Play: beside the held logo it starts the game, while the logo unfolds it skips to the end, and on the line
 // above the yard it plays and pauses the trading. About opens the about page (owner, 2026-10-22: in a new window,
-// as before); Finds has nowhere to go yet.
+// as before), and Watch the short films' page (owner, 2026-12-19), the same way.
 const play = menu[BUTTONS.findIndex((b) => b.id === 'play')];
 play.addEventListener('click', () => {
   if (opening) {

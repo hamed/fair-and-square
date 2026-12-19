@@ -91,6 +91,25 @@ body {
   text-align: justify;
 }
 
+/* the hook: two lines in the serif, bold, each stretched to the box's width (main.ts sets --hook-font so the longer
+   one just fits; justified, both fill it) */
+.cover-copy .cover-hook {
+  margin-block-end: 0.45em;
+  font: 700 var(--hook-font, 28px)/1.15 var(--serif);
+}
+
+.cover-copy .cover-hook span {
+  display: block;
+  white-space: nowrap;
+  text-align: justify;
+  text-align-last: justify;
+}
+
+/* measured at their natural width (main.ts) */
+.cover-copy .cover-hook.measure span {
+  inline-size: max-content;
+}
+
 .cover-copy .cover-films {
   font-size: 0.72em;
   text-align: end;
