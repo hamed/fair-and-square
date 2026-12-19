@@ -37,6 +37,8 @@ describe('Watch (owner, 2026-12-19: Finds became Watch, a page of the YouTube Sh
     const hook = [...index.querySelectorAll('#cover-copy .cover-hook .line')].map((s) => s.textContent);
     expect(hook).toEqual(['fair rules,', 'unfair world', 'unfair rules,', 'fair world']);
     expect([...index.querySelectorAll('#cover-copy .cover-hook .hang')].map((s) => s.textContent)).toEqual(['fair rules,', 'fair world']);
+    // the "un"s that fade in: the second line's, then the third's
+    expect([...index.querySelectorAll('#cover-copy .cover-hook .un')].map((s) => s.parentElement?.textContent)).toEqual(['unfair world', 'unfair rules,']);
     expect(index.querySelector('#cover-copy a')).toBeNull();
     expect([...index.querySelectorAll('#cover-copy > p:not(.cover-hook)')].map((p) => p.textContent)).toEqual([
       'A game about wealth inequality, luck, merit and taxation.',

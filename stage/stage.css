@@ -122,6 +122,24 @@ body {
   visibility: hidden;
 }
 
+/* "fair rules, fair world", twice, for a moment; then the "un"s come, one and then the other, in the grey of the
+   logo's "&" (owner, 2026-12-19). Their place is kept all along: nothing moves. The box itself fades in from 0.4 s
+   to 1.6 s (cover-copy-in). Screen readers and copying get the whole words from the start. */
+.cover-copy .cover-hook .un {
+  color: #958c7b;
+  animation: un-in 0.9s ease-in-out 3s both;
+}
+
+.cover-copy .cover-hook .pair + .pair .un {
+  animation-delay: 3.6s;
+}
+
+@keyframes un-in {
+  from {
+    opacity: 0;
+  }
+}
+
 /* measured at their natural width (main.ts) */
 .cover-copy .cover-hook.measure .line {
   inline-size: max-content;
@@ -1822,7 +1840,8 @@ body {
 
 /* the reader asked for less motion: lights hold still, nothing slides */
 @media (prefers-reduced-motion: reduce) {
-  .cover-copy {
+  .cover-copy,
+  .cover-copy .cover-hook .un {
     animation: none;
   }
 
