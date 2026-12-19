@@ -630,8 +630,6 @@ export class Opening {
   controls: (Box | null)[] = BUTTONS.map(() => null);
   /** The held cover's full graphic, including its menu column; the HTML copy shares these edges in portrait. */
   coverBounds: Box | null = null;
-  /** The held cover's name, its baseline (canvas px): the bottom of the logo, where the cover's words end beside it. */
-  nameBase: number | null = null;
   /** The actual menu lettering size, also the upper limit for the cover's HTML words. */
   get buttonFontSize(): number {
     const box = this.controls[0];
@@ -882,7 +880,6 @@ export class Opening {
     const n = screen(lerp(BOX + from.x, to.x, move), lerp(BOX + from.y, to.y, move), from.em * (to.em / from.em) ** move);
     run(ctx, type.name.glyphs, n, () => AMP);
     this.byline = boxOf(type.name.ink, n);
-    this.nameBase = n.y;
     // the buttons, from beside the logo to the line, each a scaled copy of itself; About comes in by the name
     const logo = menuInLogo();
     this.controls = h.buttons.map((to, k) => {

@@ -12,7 +12,7 @@ describe('Watch (owner, 2026-12-19: Finds became Watch, a page of the YouTube Sh
 
   it('embeds the Shorts in the playlist’s order, without cookies, each loaded when near and named for screen readers', () => {
     const frames = [...page.querySelectorAll<HTMLIFrameElement>('#shorts iframe')];
-    expect(frames.map((f) => new URL(f.src).pathname.split('/').pop())).toEqual(['4HMmyCwuttk', 'zg5bphmhVoA', '7-A80eoC680', '9kHdDgVN2g4', 'zDjzOBS7UAU']);
+    expect(frames.map((f) => new URL(f.src).pathname.split('/').pop())).toEqual(['4HMmyCwuttk', 'zg5bphmhVoA', '7-A80eoC680', '9kHdDgVN2g4', 'zDjzOBS7UAU', 'xa8AU44Iz7A']);
     for (const f of frames) {
       expect(new URL(f.src).hostname).toBe('www.youtube-nocookie.com');
       expect(f.getAttribute('loading')).toBe('lazy');
@@ -35,8 +35,8 @@ describe('Watch (owner, 2026-12-19: Finds became Watch, a page of the YouTube Sh
   it('the cover’s hook: four lines, each "fair" under the last (the "un" hangs), then what the game is; no films link', () => {
     const index = read('index.html');
     const hook = [...index.querySelectorAll('#cover-copy .cover-hook .line')].map((s) => s.textContent);
-    expect(hook).toEqual(['fair rules,', 'unfair world', 'unfair rules,', 'fair world?']);
-    expect([...index.querySelectorAll('#cover-copy .cover-hook .hang')].map((s) => s.textContent)).toEqual(['fair rules,', 'fair world?']);
+    expect(hook).toEqual(['fair rules,', 'unfair world', 'unfair rules,', 'fair world']);
+    expect([...index.querySelectorAll('#cover-copy .cover-hook .hang')].map((s) => s.textContent)).toEqual(['fair rules,', 'fair world']);
     expect(index.querySelector('#cover-copy a')).toBeNull();
     expect([...index.querySelectorAll('#cover-copy > p:not(.cover-hook)')].map((p) => p.textContent)).toEqual([
       'A game about wealth inequality, luck, merit and taxation.',

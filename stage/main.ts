@@ -303,8 +303,7 @@ function placeCover(): void {
   const width = document.documentElement.clientWidth;
   const height = document.documentElement.clientHeight;
   const bounds = cover.coverBounds;
-  const base = cover.nameBase ?? bounds.y1;
-  const geometry = [width, height, c.left, c.top, first.x0, first.x1, first.y0, last.y1, bounds.x0, bounds.x1, bounds.y1, base, document.fonts.status].join(',');
+  const geometry = [width, height, c.left, c.top, first.x0, first.x1, first.y0, last.y1, bounds.x0, bounds.x1, bounds.y1, document.fonts.status].join(',');
   if (coverLayout === geometry) return;
   coverLayout = geometry;
   const rows = last.y1 - first.y0;
@@ -312,12 +311,13 @@ function placeCover(): void {
   const left = c.left + first.x1 + gap;
   const available = Math.max(0, width - left - 24);
   const stacked = height >= width || available < Math.max(200, rows * 0.6);
-  // beside the menu: its top on the first row's, its bottom on the logo's (the name's baseline, owner 2026-12-19), as
-  // wide as the four rows are tall; below the logo: as wide as it, and as tall as the page leaves (at most half again)
+  // beside the menu: its top on the first row's, its bottom on the last's (Watch's, the bottom of the logo without
+  // the name: owner, 2026-12-19), as wide as the four rows are tall; below the logo: as wide as it, and as tall as
+  // the page leaves (at most half again)
   let x = left;
   let y = c.top + first.y0;
   let across = Math.min(rows, available);
-  let down = Math.max(0, c.top + base - y);
+  let down = rows;
   if (stacked) {
     x = c.left + bounds.x0;
     y = c.top + bounds.y1 + (height < 500 ? 12 : 20);
